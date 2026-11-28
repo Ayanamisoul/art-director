@@ -14,6 +14,26 @@ class SlideFitError(ValueError):
 
 
 _custom_face = ContextVar("custom_face", default=None)
+_regions = ContextVar("text_regions", default=None)
+_page = ContextVar("layout_page", default=None)
+
+
+@contextmanager
+def track_text_regions():
+    regions = {}
+    token = _regions.set(regions)
+    try:
+        yield regions
+    finally:
+        _regions.reset(token)
+
+
+def track_text(shape, minimum=18):
+    regions, page = _regions.get(), _page.get()
+    if regions is not None and page is not None:
+        bounds = (shape.left, shape.top, shape.width, shape.height)
+        if all(v is not None for v in bounds):
+            regions[page + 1, shape.shape_id] = (tuple(v / 12700 for v in bounds), minimum)
 
 
 @contextmanager
@@ -27,11 +47,14 @@ def measure_with(path):
 
 @contextmanager
 def fitting_slide(index):
+    token = _page.set(index)
     try:
         yield
     except SlideFitError as exc:
         exc.index = index
         raise
+    finally:
+        _page.reset(token)
 
 
 @lru_cache(maxsize=64)

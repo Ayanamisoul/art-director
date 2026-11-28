@@ -14,6 +14,33 @@ from pptx_builder import normalize_slide
 
 
 class SlideLayoutTests(unittest.TestCase):
+    def test_one_long_paragraph_can_continue_at_a_sentence_boundary(self):
+        from slide_content import split_for_space
+        text = "Память хранит данные. Процессор читает их по адресу."
+        pages = split_for_space(normalize_slide({"kind": "text", "title": "Память", "bullets": [text]}))
+        self.assertEqual([p["bullets"] for p in pages], [["Память хранит данные."], ["Процессор читает их по адресу."]])
+
+    def test_rendered_overflow_reduces_size_then_requests_another_slide_at_the_floor(self):
+        from core.previews import _adjust_overflow
+        from pptx.util import Pt
+        from slide_layout import SlideFitError
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.pptx"
+            deck = Presentation()
+            slide = deck.slides.add_slide(deck.slide_layouts[6])
+            shape = slide.shapes.add_textbox(0, 0, Pt(160), Pt(48))
+            shape.text_frame.word_wrap = True
+            shape.text = "Текст карточки"
+            shape.text_frame.paragraphs[0].runs[0].font.size = Pt(24)
+            deck.save(path)
+            regions = {(1, shape.shape_id): ((0, 0, 160, 48), 18)}
+            measure = [{"page": 1, "id": shape.shape_id, "x": 0, "y": 0,
+                        "width": 130, "height": 66, "size": 24}]
+            self.assertTrue(_adjust_overflow(path, measure, regions))
+            self.assertEqual(Presentation(path).slides[0].shapes[0].text_frame.paragraphs[0].runs[0].font.size.pt, 18)
+            with self.assertRaises(SlideFitError) as error:
+                _adjust_overflow(path, measure, regions)
+            self.assertEqual(error.exception.index, 0)
     def test_brief_and_two_cards_share_a_page(self):
         from slide_content import paginate_slide
         slide = normalize_slide({"title": "Адресация", "bullets": ["Сравните инструкции"],

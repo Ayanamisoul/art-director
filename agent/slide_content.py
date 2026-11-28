@@ -164,6 +164,17 @@ def split_for_space(slide):
         first["stats"], more["stats"] = stats[:1], stats[1:]
     elif slide.get("image") and (items or stats):
         first.update(bullets=[], stats=[])
+    elif len(stats) == 1:
+        stat = stats[0]
+        return [{**slide, "stats": [], "bullets": _phrases(" — ".join(
+            str(stat[k]) for k in ("value", "caption") if stat.get(k)), MAX_BULLET_LEN)}]
+    elif len(items) == 1 and isinstance(items[0], str):
+        text = items[0].strip()
+        breaks = list(re.finditer(r"(?<=[.!?…])\s+", text)) or list(re.finditer(r"\s+", text))
+        if not breaks:
+            return []
+        cut = min(breaks, key=lambda match: abs(match.start() - len(text)/2))
+        first["bullets"], more["bullets"] = [text[:cut.start()]], [text[cut.end():]]
     else:
         return []
     return [first, more]

@@ -27,7 +27,7 @@ class TemplateFlowTests(unittest.TestCase):
             Presentation().save(self.root / name)
         templates.set_preferred("b.pptx")
         slides = [{"kind": "title", "title": "Титул"}]
-        with patch.object(decks, "build_presentation"):
+        with patch.object(decks, "build_presentation", side_effect=lambda path, *a, **kw: Presentation().save(path)):
             decks.agent_save_presentation("deck", "Титул", slides, template="a.pptx")
             self.assertEqual(decks.read_presentation("deck")["theme"]["template"], "a.pptx")
             decks.agent_save_presentation("deck", "Правка", slides)
@@ -37,7 +37,7 @@ class TemplateFlowTests(unittest.TestCase):
         Presentation().save(self.root / "preferred.pptx")
         templates.set_preferred("preferred.pptx")
         slides = [{"kind": "title", "title": "Титул"}]
-        with patch.object(decks, "build_presentation"):
+        with patch.object(decks, "build_presentation", side_effect=lambda path, *a, **kw: Presentation().save(path)):
             decks.agent_save_presentation("deck", "Титул", slides, template="__none__")
             decks.agent_save_presentation("deck", "Титул", slides, template="__auto__")
             self.assertNotIn("template", decks.read_presentation("deck")["theme"])

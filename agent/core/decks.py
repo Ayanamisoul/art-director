@@ -15,7 +15,7 @@ from core.previews import render_pptx_previews
 from core.templates import newest, preferred as preferred_template, template_path
 from pptx_builder import build_presentation, normalize_slide, validate_presentation
 from slide_content import paginate_slide, split_for_space
-from slide_layout import SlideFitError, measure_with
+from slide_layout import SlideFitError, measure_with, track_text_regions
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "pptx2pdf.ps1"
 
@@ -95,28 +95,42 @@ def save_edited(name: str, title: str, subtitle: str, slides: list[dict],
     else:
         theme.pop("template_images", None)
     path = pptx_path(name)
-    while True:
-        issues = validate_presentation(payload)
-        if issues:
-            return issues
-        try:
-            with measure_with(custom_font):
-                build_presentation(path, payload, theme or None, template=source,
-                                   template_images=theme.get("template_images", "auto"))
-            break
-        except SlideFitError as exc:
-            idx = exc.index
-            replacement = split_for_space(pages[idx]) if idx is not None else []
-            if not replacement:
-                where = f"Слайд {idx+1} «{pages[idx].get('title','')}». " if idx is not None else ""
-                return [where + str(exc)]
-            pages[idx:idx+1] = replacement
-        except ValueError as exc:
-            return [str(exc)]
+    with tempfile.TemporaryDirectory(dir=DATA_DIR) as folder:
+        staged = Path(folder) / path.name
+        while True:
+            issues = validate_presentation(payload)
+            if issues:
+                return issues
+            try:
+                with measure_with(custom_font), track_text_regions() as regions:
+                    build_presentation(staged, payload, theme or None, template=source,
+                                       template_images=theme.get("template_images", "auto"))
+                render_pptx_previews(staged, regions=regions)
+                break
+            except SlideFitError as exc:
+                idx = exc.index
+                replacement = split_for_space(pages[idx]) if idx is not None else []
+                if not replacement:
+                    where = f"Слайд {idx+1} «{pages[idx].get('title','')}». " if idx is not None else ""
+                    return [where + str(exc)]
+                pages[idx:idx+1] = replacement
+            except ValueError as exc:
+                return [str(exc)]
+        staged.replace(path)
+        staged_previews = staged.parent / "previews" / staged.stem
+        published = path.parent / "previews" / path.stem
+        images = list(staged_previews.glob("p*.png"))
+        if images:
+            published.mkdir(parents=True, exist_ok=True)
+        for preview in images:
+            preview.replace(published / preview.name)
+        names = {preview.name for preview in images}
+        for preview in published.glob("p*.png"):
+            if preview.name not in names:
+                preview.unlink()
     path.with_suffix(".json").write_text(
         json.dumps({**payload, "theme": theme}, ensure_ascii=False, indent=2),
         encoding="utf-8")
-    render_pptx_previews(path)
     return []
 
 

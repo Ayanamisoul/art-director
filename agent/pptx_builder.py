@@ -488,7 +488,12 @@ def _build_on_skeleton(prs, data: dict, t: dict,
                 if not isinstance(value, str):
                     raise ValueError(f"Поле {key}: значение должно быть строкой")
                 _check_source_text(base, sh, value, sd["source_slide"])
-                _set_shape_lines(sh, value.replace("\r\n", "\n").split("\n"))
+                lines = value.replace("\r\n", "\n").split("\n")
+                if sh.text != "\n".join(lines):
+                    with fitting_slide(index):
+                        _set_shape_lines(sh, lines)
+                        from slide_layout import track_text
+                        track_text(sh, minimum=None)
             continue
         with fitting_slide(index):
             kind = sd.get("kind", "content")
@@ -693,11 +698,40 @@ def _retext_freeform(prs, slide, sd: dict, t: dict, logo=None) -> None:
         for box in slots[:2]:
             box.text_frame.word_wrap = True
             box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+            _fit_cover_slot(prs, slide, box)
         if _slide_image(sd):
             _add_template_image(slide, prs, _slide_image(sd), avoid=logo)
     if sd.get("frame"):
         _add_frame(slide, prs, int(prs.slide_width*.025), int(prs.slide_height*.025),
                    int(prs.slide_width*.95), int(prs.slide_height*.95), t["accent"])
+
+
+def _fit_cover_slot(prs, slide, box):
+    """Allow wrapped cover text to occupy clear space below its original slot."""
+    from slide_layout import text_height, track_text
+    if not box.text.strip():
+        return
+    frame = box.text_frame
+    runs = [r for p in frame.paragraphs for r in p.runs]
+    size = max((r.font.size.pt for r in runs if r.font.size), default=18)
+    font = next((r.font.name for r in runs if r.font.name), "Arial")
+    width = (box.width - frame.margin_left - frame.margin_right) / 12700
+    if width <= 0:
+        return
+    needed = Pt(min(prs.slide_height.pt, text_height(box.text, width, size, font) * 1.1))
+    bottom = prs.slide_height - Pt(6)
+    for other in slide.shapes:
+        if other.shape_id == box.shape_id or other.left >= box.left + box.width or other.left + other.width <= box.left:
+            continue
+        if other.top >= box.top + box.height - Pt(1):
+            bottom = min(bottom, other.top - Pt(4))
+        elif other.top <= box.top and other.top + other.height >= box.top + box.height:
+            bottom = min(bottom, other.top + other.height - Pt(4))
+    height = min(bottom - box.top, needed + frame.margin_top + frame.margin_bottom)
+    if height > box.height:
+        box.height = round(height)
+        frame.vertical_anchor = MSO_ANCHOR.TOP
+    track_text(box)
 
 
 def _bullet_lines(bullets) -> list:
@@ -722,7 +756,8 @@ def _est_visual_lines(text, font_pt, width_emu, char_ratio=0.54):
 
 
 def _text_size(shape, rows, low, high, font, indent=0):
-    from slide_layout import fit_body
+    from slide_layout import fit_body, track_text
+    track_text(shape, low)
     frame = shape.text_frame
     w = (shape.width - frame.margin_left - frame.margin_right) / 12700 - indent
     h = (shape.height - frame.margin_top - frame.margin_bottom) / 12700
@@ -907,6 +942,9 @@ def _add_template_image(slide, prs, image_path, zone=(.56, .25, .39, .68), avoid
 def _set_shape_lines(shape, lines: list) -> None:
     """Replace text in place, keeping paragraph and surviving character styles."""
     frame = shape.text_frame
+    if any(lines):
+        from slide_layout import track_text
+        track_text(shape)
     if frame.text == "\n".join(lines):
         return
     txBody = frame._txBody
@@ -1145,18 +1183,20 @@ def _add_cards(slide, prs, cards, accent, font, zone, bg, ink, rounded):
         box.line.color.rgb = _rgb(accent)
         box.line.width = Pt(1.25)
         box.shadow.inherit = False
-        tf = box.text_frame
+        pad_x, pad_y = Inches(.14), Inches(.08)
+        if cw <= 2 * pad_x or ch <= 2 * pad_y:
+            from slide_layout import SlideFitError
+            raise SlideFitError("Для текста карточки не осталось места.")
+        text_box = slide.shapes.add_textbox(cx + pad_x, cy + pad_y, cw - 2*pad_x, ch - 2*pad_y)
+        tf = text_box.text_frame
         tf.word_wrap = True
         tf.auto_size = MSO_AUTO_SIZE.NONE
-        tf.margin_left = Emu(int(Inches(0.14)))
-        tf.margin_right = Emu(int(Inches(0.14)))
-        tf.margin_top = Emu(int(Inches(0.08)))
-        tf.margin_bottom = tf.margin_top
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
         title, body_text = str(card.get("title", "")), str(card.get("text", ""))
         rows_to_fit = [(title, 1.12)] if title else []
         if body_text:
             rows_to_fit.append((body_text, 1.))
-        size = _text_size(box, rows_to_fit, 18, 28, font)
+        size = _text_size(text_box, rows_to_fit, 18, 28, font)
         para = tf.paragraphs[0]
         para.alignment = PP_ALIGN.LEFT
         run = para.add_run()

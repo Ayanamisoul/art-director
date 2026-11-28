@@ -15,6 +15,17 @@ from pptx_builder import build_presentation
 
 
 class NativeLayoutTests(unittest.TestCase):
+    def test_card_uses_rectangular_text_area_inside_rounded_border(self):
+        deck = self.render({"cards": [{"title": "Заголовок", "text": "Подробное описание " * 4},
+                                      {"title": "Второй блок", "text": "Ещё одно пояснение"}]})
+        slide = deck.slides[0]
+        box = next(s for s in slide.shapes if s.has_text_frame and "Подробное" in s.text)
+        # A rounded AutoShape has extra geometry-dependent text insets in PowerPoint.
+        self.assertEqual(box.shape_type, MSO_SHAPE_TYPE.TEXT_BOX)
+        self.assertTrue(any(s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and
+                            s.left < box.left and s.top < box.top and
+                            s.left + s.width > box.left + box.width and
+                            s.top + s.height > box.top + box.height for s in slide.shapes))
     def test_blank_branded_slide_styles_new_table_from_its_master(self):
         from pptx.dml.color import RGBColor
         from pptx.opc.constants import RELATIONSHIP_TYPE as RT

@@ -298,6 +298,8 @@ class Canvas:
             rows = [(text, replace(style, size=size*ratio*12700/self.sx), level)
                     for (text, style, level), ratio in zip(rows, ratios)]
         box = self.shapes.add_textbox(*self.bounds(area))
+        from slide_layout import track_text
+        track_text(box)
         frame = box.text_frame
         frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
         frame.word_wrap = True
@@ -537,7 +539,8 @@ def render_pdf_template(prs, slides, template, mode, slide_width, plain_bullets,
             text = sd.get("subtitle")
             y = min(subtitle.box.y0 if subtitle else title.box.y1+.07*h, .85*h)
             title_area = _title_area(layout, y-.015*h if text else .93*h)
-            canvas.text(title_area, [(sd["title"], title.style, 0)], title.align, spacing=0)
+            with fitting_slide(index):
+                canvas.text(title_area, [(sd["title"], title.style, 0)], title.align, spacing=0)
             if text:
                 style = subtitle.style if subtitle else replace(title.style, size=title.style.size*.45, bold=False)
                 area = fitz.Rect(title_area.x0, y, title_area.x1, .96*h)
