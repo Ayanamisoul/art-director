@@ -36,6 +36,7 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
     tools = [tool for tool in toolbox.openai_tools() if tool["function"]["name"] not in excluded]
     connections = {c.name: c for c in settings.connections if c.enabled and c.name not in excluded}
     tools.extend(admin.schema(c) for c in connections.values())
+    tools = admin.permitted_tools(settings, output_format, tools)
     available = {t["function"]["name"] for t in tools}
     for _ in range(MAX_TOOL_ROUNDS):
         message = await asyncio.to_thread(complete, backend["base_url"], backend["api_key"],

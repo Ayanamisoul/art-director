@@ -25,3 +25,25 @@ class AdminTests(unittest.TestCase):
             self.assertEqual(client.put("/api/admin", auth=auth, json=initial).status_code, 409)
             self.assertIn("Метка теста", web._system_prompt({"chosen_format":"landing"}))
             self.assertNotIn("Метка теста", web._system_prompt({"chosen_format":"presentation"}))
+
+    def test_skill_tools_are_enforced_during_dispatch(self):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+        from main import agent_reply
+
+        settings = admin.Settings(prompt="base", judge="judge", skills=[
+            admin.Skill(name="Deck", route="presentation", prompt="deck", tools=["read_template"]),
+            admin.Skill(name="Site", route="landing", prompt="site", tools=[])])
+        toolbox = Mock()
+        toolbox.openai_tools.return_value = [{"function":{"name":n}} for n in ("read_template","save_presentation")]
+        toolbox.call = AsyncMock()
+        messages = []
+        calls = [{"id":"1","function":{"name":"save_presentation","arguments":"{}"}}]
+        with patch("core.admin.load", return_value=settings), patch("main.complete", side_effect=[
+            {"role":"assistant","tool_calls":calls}, {"role":"assistant","content":"done"}]) as model:
+            asyncio.run(agent_reply({"base_url":"","api_key":"","model":""}, messages, toolbox, output_format="presentation"))
+        self.assertEqual(model.call_args.kwargs["tools"], [{"function":{"name":"read_template"}}])
+        toolbox.call.assert_not_awaited()
+        self.assertEqual(admin.permitted_tools(settings, "landing", toolbox.openai_tools()), [])
+        settings.skills[0].tools = None
+        self.assertEqual(admin.permitted_tools(settings, "presentation", toolbox.openai_tools()), toolbox.openai_tools())

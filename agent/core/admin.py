@@ -14,6 +14,7 @@ Route = Literal["all", "landing", "presentation"]
 
 
 class Skill(BaseModel):
+    tools: list[str] | None = None
     name: str = Field(min_length=1, max_length=100)
     route: Route = "all"
     prompt: str = Field(min_length=1, max_length=50000)
@@ -70,9 +71,20 @@ def save(settings):
         path.replace(FOLDER / path.name)
 
 
+def active_skills(settings, route):
+    return [s for s in settings.skills if s.enabled and
+            (route in (None, "", "chat") or s.route in ("all", route))]
+
+
 def instructions(settings, route):
-    return "\n\n".join([settings.prompt, *(s.prompt for s in settings.skills
-                          if s.enabled and (route in (None, "", "chat") or s.route in ("all", route)))])
+    return "\n\n".join([settings.prompt, *(s.prompt for s in active_skills(settings, route))])
+
+
+def permitted_tools(settings, route, tools):
+    for skill in active_skills(settings, route):
+        if skill.tools is not None:
+            tools = [tool for tool in tools if tool["function"]["name"] in skill.tools]
+    return tools
 
 
 def schema(connection):
