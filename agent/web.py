@@ -35,7 +35,8 @@ from core.assets import ASSETS_DIR
 from core.previews import PREVIEW_DIR
 from judge import semantic_check
 from mcp_client import MCPToolbox
-from prompts import SKILLS
+from core import admin
+from routers.admin import routes as admin_routes
 from routers import assets as assets_router
 from routers import files as files_router
 from routers import landing_examples as landing_examples_router
@@ -67,6 +68,15 @@ app.include_router(sessions_router.router)
 app.include_router(templates_router.router)
 app.include_router(assets_router.router)
 app.include_router(files_router.router)
+app.include_router(admin_routes(toolbox))
+
+
+@app.middleware("http")
+async def isolate_generated_pages(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/files/") and "text/html" in response.headers.get("content-type", ""):
+        response.headers["Content-Security-Policy"] = "sandbox allow-downloads"
+    return response
 app.include_router(landing_examples_router.router)
 
 core_sessions.load_all()
@@ -160,7 +170,7 @@ def _system_prompt(state: dict, *, form_images: bool = False) -> str:
     Пересобирается каждый ход — модель всегда видит актуальные списки."""
     from core.assets import text_list as assets_text
 
-    lines = [SKILLS.get(state.get("skill"), SKILLS["chat"])]
+    lines = [admin.instructions(admin.load(), state.get("chosen_format") or state.get("skill"))]
     fmt = state.get("chosen_format")
     if fmt != "landing":
         lines.append(core_templates.text_list())

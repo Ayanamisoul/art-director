@@ -26,12 +26,17 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
     их веб-клиент показывает пользователю."""
     # Встроенный чат создаёт лендинги через проверенный локальный макет.
     # save_html остаётся доступен внешним MCP-клиентам для их готового HTML.
-    excluded = {"save_html"}
+    from core import admin
+    settings = admin.load()
+    excluded = {"save_html", *settings.disabled}
     if output_format == "presentation":
         excluded.update({"save_landing", "get_landing", "html_to_pdf"})
     elif output_format == "landing":
         excluded.update({"save_presentation", "get_presentation", "read_template", "list_templates"})
     tools = [tool for tool in toolbox.openai_tools() if tool["function"]["name"] not in excluded]
+    connections = {c.name: c for c in settings.connections if c.enabled and c.name not in excluded}
+    tools.extend(admin.schema(c) for c in connections.values())
+    available = {t["function"]["name"] for t in tools}
     for _ in range(MAX_TOOL_ROUNDS):
         message = await asyncio.to_thread(complete, backend["base_url"], backend["api_key"],
                                           backend["model"], messages, tools=tools)
@@ -56,8 +61,12 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
             if log is not None:
                 log.append(line)
             try:
-                result = ("Выбери инструмент из доступных для текущего формата."
-                          if name in excluded else await toolbox.call(name, args))
+                if name not in available:
+                    result = "Выбери инструмент из доступных для текущего формата."
+                elif name in connections:
+                    result = await admin.invoke(connections[name], args)
+                else:
+                    result = await toolbox.call(name, args)
             except Exception as exc:
                 result = f"ошибка инструмента: {exc}"
             print(f"  [tool] -> {result[:400]}")

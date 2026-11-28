@@ -34,8 +34,9 @@ def _extract_json(raw: str) -> dict | None:
 
 def semantic_check(backend: dict, user_request: str, artifact_summary: str) -> dict:
     """Возвращает {"ok": bool, "issues": [str], "raw": str | None}."""
+    from core.admin import load
     messages = [
-        {"role": "system", "content": JUDGE_SYSTEM},
+        {"role": "system", "content": load().judge},
         {"role": "user", "content":
             f"Запрос пользователя:\n{user_request}\n\nРезультат (структура/содержимое):\n{artifact_summary}"},
     ]
