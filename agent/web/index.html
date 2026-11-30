@@ -32,7 +32,7 @@
       </label>
       <label>Свой шрифт (.ttf)<input id="chat-font" type="file" accept=".ttf"></label>
     </div>
-    <form class="composer" id="form">
+    <form autocomplete="off" class="composer" id="form">
       <textarea id="input" rows="2" aria-label="Сообщение" placeholder="Опишите задачу или вставьте исходный текст"></textarea>
       <button id="send" type="submit" disabled>Отправить</button>
     </form>
@@ -40,7 +40,7 @@
   <aside>
     <h2>Библиотека</h2>
     <button class="new-chat" onclick="location.href='/workspace'">Новый чат</button>
-    <div class="hint">Всё сохраняется локально на этом компьютере.</div>
+    <div class="hint">Материалы хранятся на сервере. Готовый файл можно скачать.</div>
     <button class="upload-btn" onclick="document.getElementById('up-img').click()"> Загрузить изображение</button>
     <button class="upload-btn" onclick="document.getElementById('up-tpl').click()">Загрузить шаблон PPTX/PDF или пример лендинга (HTML)</button>
     <input type="file" id="up-img" accept="image/*" multiple hidden>
@@ -54,6 +54,6 @@
   </aside>
 </div>
 <script src="/static/font-upload.js"></script>
-<script src="/static/app.js?v=5"></script>
+<script src="/static/app.js?v=6"></script>
 </body>
 </html>

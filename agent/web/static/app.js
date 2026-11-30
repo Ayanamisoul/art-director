@@ -117,6 +117,12 @@ function renderHtmlPreview(container, name) {
   link.rel = 'noopener';
   link.textContent = 'Открыть лендинг';
   container.appendChild(link);
+  const download = document.createElement('a');
+  download.className = 'big-edit-btn';
+  download.href = f.src;
+  download.download = name + '.html';
+  download.textContent = 'Скачать HTML';
+  container.appendChild(download);
   addPdfLink(container, 'landing', name);
 }
 

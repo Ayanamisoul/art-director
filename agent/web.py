@@ -70,8 +70,10 @@ app.include_router(files_router.router)
 
 
 @app.middleware("http")
-async def isolate_generated_pages(request, call_next):
+async def visitor_response_headers(request, call_next):
     response = await call_next(request)
+    if not request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "private, no-store"
     if request.url.path.startswith("/files/") and "text/html" in response.headers.get("content-type", ""):
         response.headers["Content-Security-Policy"] = "sandbox allow-downloads"
     return response

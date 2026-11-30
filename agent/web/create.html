@@ -18,7 +18,7 @@
     <h1>Новая презентация</h1>
     <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь.</p>
     <div class="studio"><div>
-    <form id="creator" action="/api/create-presentation" method="post" enctype="multipart/form-data">
+    <form autocomplete="off" id="creator" action="/api/create-presentation" method="post" enctype="multipart/form-data">
       <fieldset id="inputs" disabled>
         <label for="brief">О чём презентация?</label>
         <textarea id="brief" name="brief" rows="5" required placeholder="Например, объясни первокурсникам, как работает память компьютера. На 8 слайдах, с примерами."></textarea>

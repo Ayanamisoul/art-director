@@ -21,9 +21,9 @@
 <div class="layout">
   <div class="slides-col">
     <div class="meta">
-      <label for="p-title">Название презентации</label><input id="p-title">
-      <label for="p-subtitle">Подзаголовок</label><input id="p-subtitle">
-      <label for="p-accent" id="accent-label">Акцентный цвет</label><input id="p-accent" type="color">
+      <label for="p-title">Название презентации</label><input autocomplete="off" id="p-title">
+      <label for="p-subtitle">Подзаголовок</label><input autocomplete="off" id="p-subtitle">
+      <label for="p-accent" id="accent-label">Акцентный цвет</label><input autocomplete="off" id="p-accent" type="color">
     </div>
     <div class="slides" id="slides"></div>
     <div class="add-row"><button class="add-btn" onclick="addSlide()">+ Добавить слайд</button></div>
@@ -137,9 +137,9 @@ function renderEditor() {
         <select>${Object.entries(KINDS).map(([k, v]) =>
           `<option value="${k}" ${s.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
         <button class="del" title="Удалить слайд">×</button></div>
-      <input class="t" placeholder="Заголовок слайда">
-      ${isTitleLike || s.subtitle ? '<input class="s" placeholder="Подзаголовок">' : ''}
-      ${showBody ? '<textarea class="b" aria-label="Пункты и подпункты" placeholder="Один пункт в строке, подпункты с отступом"></textarea><select class="img" title="Изображение на слайд"></select>' : ''}`;
+      <input autocomplete="off" class="t" placeholder="Заголовок слайда">
+      ${isTitleLike || s.subtitle ? '<input autocomplete="off" class="s" placeholder="Подзаголовок">' : ''}
+      ${showBody ? '<textarea autocomplete="off" class="b" aria-label="Пункты и подпункты" placeholder="Один пункт в строке, подпункты с отступом"></textarea><select class="img" title="Изображение на слайд"></select>' : ''}`;
     div.querySelector('select').onchange = e => { s.kind = e.target.value; renderEditor(); changed(); };
     div.querySelector('.t').value = s.title || '';
     div.querySelector('.t').oninput = e => { s.title = e.target.value; changed(); };
