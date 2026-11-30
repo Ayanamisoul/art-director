@@ -10,6 +10,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 REPO = Path(__file__).resolve().parent
+sys.path.insert(0, str(REPO / "agent"))
+from core.temporary import ENV, WORKSPACE
 HTML = """<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
 <style>body{font-family:Arial;background:#3b2f1a;color:#fff;text-align:center;padding:80px}</style>
 </head><body><h1>Тест MCP</h1><p>Если ты видишь это в PDF — конвейер работает.</p></body></html>"""
@@ -22,6 +24,7 @@ body { background: #f0f7ff; color: #102a43; font-family: Verdana, sans-serif; }
 async def main() -> None:
     params = StdioServerParameters(
         command=sys.executable,  # тот же Python, что запустил тест
+        env={ENV: str(WORKSPACE)},
         args=[str(REPO / "agent" / "mcp_servers" / "artifacts.py")],
     )
     async with stdio_client(params) as (read, write):
@@ -42,7 +45,7 @@ async def main() -> None:
 
             # лендинг в стиле загруженного примера: кладём файл напрямую
             # и собираем страницу через профиль-пример (без модели)
-            examples = REPO / "data" / "landing_examples"
+            examples = WORKSPACE / "landing_examples"
             examples.mkdir(parents=True, exist_ok=True)
             (examples / "mcp_smoke_example.html").write_text(EXAMPLE, encoding="utf-8")
             sys.path.insert(0, str(REPO / "agent"))
@@ -56,9 +59,9 @@ async def main() -> None:
                 "profile": "mcp_smoke_example.html"})
             print("save_landing ->", r4.content[0].text)
 
-    pdf = REPO / "data" / "artifacts" / "mcp-test.pdf"
+    pdf = WORKSPACE / "artifacts" / "mcp-test.pdf"
     print("PDF на диске:", pdf.exists(), pdf.stat().st_size if pdf.exists() else 0, "байт")
-    landing = REPO / "data" / "artifacts" / "mcp-test-landing.html"
+    landing = WORKSPACE / "artifacts" / "mcp-test-landing.html"
     print("Лендинг на диске:", landing.exists(), landing.stat().st_size if landing.exists() else 0, "байт")
 
 

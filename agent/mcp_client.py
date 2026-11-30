@@ -8,6 +8,7 @@ import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
 
+from core.temporary import ENV, WORKSPACE
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -17,6 +18,7 @@ class MCPToolbox:
         self._params = StdioServerParameters(
             command=sys.executable,  # тем же Python, что и агент
             args=[str(server_script)],
+            env={ENV: str(WORKSPACE)},
         )
         self._stack = AsyncExitStack()
         self._session: ClientSession | None = None

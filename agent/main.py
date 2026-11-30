@@ -55,12 +55,8 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
             if selections and name in selections:
                 args.update(selections[name])
                 call["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
-            short_args = {k: (v[:60] + "…" if isinstance(v, str) and len(v) > 60 else v)
-                          for k, v in args.items()}
-            line = f"{name}({short_args})"
-            print(f"  [tool] {line}")
             if log is not None:
-                log.append(line)
+                log.append(name)
             try:
                 if name not in available:
                     result = "Выбери инструмент из доступных для текущего формата."
@@ -70,7 +66,6 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                     result = await toolbox.call(name, args)
             except Exception as exc:
                 result = f"ошибка инструмента: {exc}"
-            print(f"  [tool] -> {result[:400]}")
             messages.append({
                 "role": "tool",
                 "tool_call_id": call["id"],

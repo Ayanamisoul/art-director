@@ -12,9 +12,10 @@ from pptx.opc.package import Part
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 
-from core.artifacts import ROOT
 
-FONT_DIR = ROOT / "data" / "fonts"
+from core.temporary import WORKSPACE
+
+FONT_DIR = WORKSPACE / "fonts"
 MAX_BYTES = 16 * 1024 * 1024
 
 
@@ -48,6 +49,8 @@ def accept_font(data):
             tmp = Path(folder) / "font.ttf"
             tmp.write_bytes(data)
             tmp.replace(path)
+    else:
+        path.touch()
     return key, family
 
 

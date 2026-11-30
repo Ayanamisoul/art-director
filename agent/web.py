@@ -8,6 +8,7 @@ HTTP-роутеры — в routers/. Здесь только чат-цикл а�
 """
 import asyncio
 import hashlib
+import logging
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -51,10 +52,23 @@ toolbox = MCPToolbox(ARTIFACTS_SERVER)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # URL-файлов и чатов могут содержать пользовательские названия.
+    logging.getLogger("uvicorn.access").disabled = True
     await toolbox.connect()
     print("MCP подключён:", ", ".join(t.name for t in toolbox.tools))
-    yield
-    await toolbox.close()
+    async def prune_chats():
+        while True:
+            await asyncio.sleep(60)
+            core_sessions.expire()
+
+    cleaner = asyncio.create_task(prune_chats())
+    try:
+        yield
+    finally:
+        cleaner.cancel()
+        await asyncio.gather(cleaner, return_exceptions=True)
+        core_sessions.sessions.clear()
+        await toolbox.close()
 
 
 app = FastAPI(title="Арт-директор", lifespan=lifespan)
@@ -79,7 +93,7 @@ async def visitor_response_headers(request, call_next):
     return response
 app.include_router(landing_examples_router.router)
 
-core_sessions.load_all()
+
 _active_chats: set[str] = set()
 
 

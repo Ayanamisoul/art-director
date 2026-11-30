@@ -9,12 +9,12 @@ from pathlib import Path
 
 from . import landing_design
 
-ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES_DIR = ROOT / "data" / "landing_examples"
+from core.temporary import WORKSPACE
+
+EXAMPLES_DIR = WORKSPACE / "landing_examples"
 EXAMPLES_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_SIZE = 8 * 1024 * 1024
-_CSS_CACHE: dict[tuple, str] = {}
 
 
 def _builtins() -> set[str]:
@@ -103,18 +103,9 @@ def profile_css_for(profile: str, fallback: Path | None = None) -> str | None:
     """CSS-профиль примера: каталог примеров, иначе боковая копия артефакта."""
     name = resolve(profile)
     if name:
-        html_path = EXAMPLES_DIR / name
         css_path = EXAMPLES_DIR / f"{Path(name).stem}.css"
-        key = (str(EXAMPLES_DIR.resolve()), name,
-               html_path.stat().st_mtime_ns if html_path.exists() else 0,
-               css_path.stat().st_mtime_ns if css_path.exists() else 0)
-        if key in _CSS_CACHE:
-            return _CSS_CACHE[key]
         if css_path.is_file():
-            css = css_path.read_text(encoding="utf-8")
-            _CSS_CACHE.clear()  # в кэше держим один свежий профиль
-            _CSS_CACHE[key] = css
-            return css
+            return css_path.read_text(encoding="utf-8")
     if fallback is not None and fallback.is_file():
         return fallback.read_text(encoding="utf-8") or None
     return None

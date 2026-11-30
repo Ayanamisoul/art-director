@@ -34,8 +34,10 @@ SLIDE_W = Inches(13.333)  # 16:9
 SLIDE_H = Inches(7.5)
 
 # папки локальных ресурсов пользователя (local-first)
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "data" / "assets"
-TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "data" / "templates"
+from core.temporary import WORKSPACE
+
+ASSETS_DIR = WORKSPACE / "assets"
+TEMPLATES_DIR = WORKSPACE / "templates"
 
 DEFAULT_THEME = {
     "bg": "FFFFFF",        # фон контентных слайдов
@@ -315,7 +317,7 @@ def build_presentation(path: Path, data: dict, theme: dict | None = None,
         try:
             analysis = _template_analysis(template)
         except Exception as exc:
-            print(f"analysis of template failed: {exc}")
+            print("Template analysis unavailable")
             analysis = {}
         if not (theme or {}).get("font"):
             t["font"] = _template_font_pptx(prs) or analysis.get("font") or t["font"]

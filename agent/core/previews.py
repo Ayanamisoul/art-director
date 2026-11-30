@@ -20,7 +20,9 @@ from slide_layout import SlideFitError
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "pptx2pdf.ps1"
-PREVIEW_DIR = ROOT / "data" / "artifacts" / "previews"
+from core.temporary import SCRATCH, WORKSPACE
+
+PREVIEW_DIR = WORKSPACE / "artifacts" / "previews"
 PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -75,7 +77,7 @@ def render_pptx_previews(pptx_path: Path, max_slides: int | None = None,
         return None
     out_dir = pptx_path.parent / "previews" / pptx_path.stem
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
             pdf_path = Path(tmp) / "out.pdf"
             command = ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
                        "-in", str(pptx_path.resolve()), "-out", str(pdf_path.resolve())]
@@ -108,5 +110,5 @@ def render_pptx_previews(pptx_path: Path, max_slides: int | None = None,
     except ValueError:
         raise
     except Exception as exc:
-        print(f"preview render failed: {exc}")
+        print("Preview unavailable")
         return None

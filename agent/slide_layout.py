@@ -43,6 +43,8 @@ def measure_with(path):
         yield
     finally:
         _custom_face.reset(token)
+        _cached_advance.cache_clear()
+        _face.cache_clear()
 
 
 @contextmanager

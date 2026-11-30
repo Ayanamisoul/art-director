@@ -95,7 +95,6 @@ class ExampleProfileTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(landing_examples, "EXAMPLES_DIR", self.root))
         from core import landing_design
-        self.enterContext(patch.object(landing_examples, "_CSS_CACHE", {}))
         landing_examples.accept_upload_bytes(
             "vp.html",
             '<html><head><style>body { background: #101214; }</style></head><body></body></html>'.encode("utf-8"),

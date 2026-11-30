@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 import fitz
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[2]
-ASSETS_DIR = ROOT / "data" / "assets"
+from core.temporary import WORKSPACE
+
+ASSETS_DIR = WORKSPACE / "assets"
 ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp"}
@@ -43,6 +44,8 @@ def save_slide_upload(filename: str, data: bytes) -> str:
             staged = Path(temp) / "image"
             staged.write_bytes(data)
             staged.replace(target)
+    else:
+        target.touch()
     return target.name
 
 

@@ -6,8 +6,9 @@ from pathlib import Path
 
 from validation import validate_html
 
-ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT / "data" / "artifacts"
+from core.temporary import SCRATCH, WORKSPACE
+
+DATA_DIR = WORKSPACE / "artifacts"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
@@ -121,7 +122,7 @@ def html_to_pdf(name: str) -> str:
     if not html_path.exists():
         return f"Ошибка: файл {html_path} не найден. Сначала сохрани лендинг."
     pdf_path = html_path.with_suffix(".pdf")
-    with tempfile.TemporaryDirectory() as profile, tempfile.TemporaryDirectory(dir=DATA_DIR) as output:
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as profile, tempfile.TemporaryDirectory(dir=DATA_DIR) as output:
         staged_pdf = Path(output) / "output.pdf"
         result = subprocess.run(
             [CHROME, "--headless=new", "--disable-gpu",

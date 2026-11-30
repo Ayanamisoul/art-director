@@ -8,8 +8,9 @@ import fitz
 from pptx import Presentation
 from pptx.exc import PackageNotFoundError
 
-ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES_DIR = ROOT / "data" / "templates"
+from core.temporary import WORKSPACE
+
+TEMPLATES_DIR = WORKSPACE / "templates"
 TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 
 TEMPLATE_EXTS = {".pptx", ".pdf"}

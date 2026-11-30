@@ -1,30 +1,18 @@
-"""Чат-сессии на диске (data/sessions/*.json). Логика без HTTP и MCP.
-
-Одна сессия: {id, backend, skill, messages, presentation, chosen_template,
-chosen_format, created, updated}. Данные — только локально (local-first).
-"""
-import json
+"""Временные диалоги веб-клиента в оперативной памяти."""
+import time
 import uuid
 from datetime import datetime
-from pathlib import Path
-
 from config import DEFAULT_BACKEND
-
-ROOT = Path(__file__).resolve().parents[2]
-SESSIONS_DIR = ROOT / "data" / "sessions"
-SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+from core.temporary import TTL
 
 sessions: dict[str, dict] = {}
 
 
-def load_all() -> None:
-    """Прочитать сессии с диска (вызывается при старте приложения)."""
-    for f in SESSIONS_DIR.glob("*.json"):
-        try:
-            state = json.loads(f.read_text(encoding="utf-8"))
-            sessions[state["id"]] = state
-        except Exception as exc:  # битый файл не должен ронять сервер
-            print(f"сессия {f.name} пропущена: {exc}")
+def expire():
+    cutoff = time.monotonic() - TTL
+    for key, state in list(sessions.items()):
+        if state.get("_touched", 0) <= cutoff:
+            sessions.pop(key, None)
 
 
 def get(session_id: str) -> dict | None:
@@ -33,29 +21,25 @@ def get(session_id: str) -> dict | None:
 
 def ensure(session_id: str | None = None) -> dict:
     """Вернуть сессию по id или создать новую."""
-    session_id = session_id or uuid.uuid4().hex
+    expire()
+    session_id = session_id if session_id in sessions else uuid.uuid4().hex
     state = sessions.get(session_id)
     if state is None:
         state = {"id": session_id, "backend": DEFAULT_BACKEND, "skill": "chat",
                  "messages": [], "presentation": None}
         sessions[session_id] = state
+    state["_touched"] = time.monotonic()
     return state
 
 
 def save(state: dict) -> None:
     state["updated"] = datetime.now().isoformat(timespec="seconds")
-    (SESSIONS_DIR / f"{state['id']}.json").write_text(
-        json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    state["_touched"] = time.monotonic()
+    sessions[state["id"]] = state
 
 
 def delete(session_id: str) -> bool:
-    """Удалить сессию из памяти и с диска. False — если её не было."""
-    if sessions.pop(session_id, None) is None:
-        return False
-    f = SESSIONS_DIR / f"{session_id}.json"
-    if f.exists():
-        f.unlink()
-    return True
+    return sessions.pop(session_id, None) is not None
 
 
 def summaries() -> list[dict]:

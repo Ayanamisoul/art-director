@@ -24,7 +24,6 @@ class PresentationFormTests(unittest.TestCase):
         self.enterContext(patch.object(assets, "ASSETS_DIR", root))
         self.enterContext(patch.object(web, "ASSETS_DIR", root))
         self.enterContext(patch.object(templates, "TEMPLATES_DIR", root))
-        self.enterContext(patch.object(sessions, "SESSIONS_DIR", root))
         self.enterContext(patch.object(sessions, "sessions", {}))
         self.client = TestClient(web.app)
 
