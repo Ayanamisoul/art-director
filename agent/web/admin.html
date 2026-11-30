@@ -3,7 +3,7 @@
 <style>
 main{max-width:940px;margin:auto;padding:32px clamp(16px,4vw,40px) 80px}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.045em;margin:.25em 0 .5em}section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0}h2{font-size:22px;margin:0 0 14px}label{display:block;margin:9px 0;font-weight:600}textarea,input:not([type=checkbox]),select{display:block;width:100%;margin-top:5px;padding:9px;border:1px solid var(--line);border-radius:6px;background:white}textarea{resize:vertical;min-height:120px}article{border-top:1px solid var(--line);padding:10px 0 16px}small{color:var(--muted)}footer{display:flex;align-items:center;gap:18px;flex-wrap:wrap}#tools{columns:2}#tools label{overflow-wrap:anywhere}details summary{font-weight:650;padding:8px 0}
 </style><script defer src="/static/admin.js"></script></head><body>
-<header class="site-header"><a class="brand" href="/"><span class="brand-mark"></span>Арт-директор</a><nav class="site-nav"><a href="/workspace">Рабочий чат</a><a href="/admin" aria-current="page">Управление</a></nav></header>
+<header class="site-header"><a class="brand" href="/admin"><span class="brand-mark"></span>Арт-директор</a><nav class="site-nav"><a href="/admin" aria-current="page">Управление</a></nav></header>
 <main><h1>Управление агентом</h1><form id="settings"><fieldset disabled style="border:0;padding:0;margin:0">
 <section><h2>Инструкции</h2><label>Основной промпт<textarea required id="prompt"></textarea></label><details><summary>Проверка результата</summary><label>Промпт судьи<textarea required id="judge"></textarea></label></details></section>
 <section><h2>Навыки</h2><div id="skills"></div><button type="button" class="secondary" id="addSkill">Добавить навык</button></section>

@@ -8,13 +8,26 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import web
+import admin_web
 from core import admin
 
 
 class AdminTests(unittest.TestCase):
+    def test_public_site_exposes_only_visitor_routes(self):
+        public = TestClient(web.app)
+        auth = ("admin", "test-password")
+        with patch.dict(os.environ, ART_DIRECTOR_ADMIN_PASSWORD="test-password"):
+            self.assertEqual(public.get("/admin", auth=auth).status_code, 404)
+            self.assertEqual(public.get("/api/admin", auth=auth).status_code, 404)
+            self.assertEqual(public.put("/api/admin", json={}, auth=auth).status_code, 404)
+        for path in ("/", "/workspace"):
+            response = public.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn('href="/admin"', response.text)
+
     def test_access_revision_and_live_skill_routing(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(admin, "FOLDER", Path(tmp)), patch.dict(os.environ, ART_DIRECTOR_ADMIN_PASSWORD="test-password"):
-            client = TestClient(web.app)
+            client = TestClient(admin_web.app)
             auth = ("admin", "test-password")
             self.assertEqual(client.get("/admin").status_code, 401)
             self.assertEqual(client.get("/api/admin", auth=("admin","wrong")).status_code, 401)

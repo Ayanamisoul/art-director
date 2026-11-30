@@ -36,7 +36,6 @@ from core.previews import PREVIEW_DIR
 from judge import semantic_check
 from mcp_client import MCPToolbox
 from core import admin
-from routers.admin import routes as admin_routes
 from routers import assets as assets_router
 from routers import files as files_router
 from routers import landing_examples as landing_examples_router
@@ -68,7 +67,6 @@ app.include_router(sessions_router.router)
 app.include_router(templates_router.router)
 app.include_router(assets_router.router)
 app.include_router(files_router.router)
-app.include_router(admin_routes(toolbox))
 
 
 @app.middleware("http")
