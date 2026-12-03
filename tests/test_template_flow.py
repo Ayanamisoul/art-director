@@ -43,7 +43,7 @@ class TemplateFlowTests(unittest.TestCase):
             self.assertNotIn("template", decks.read_presentation("deck")["theme"])
 
     def test_judge_sees_confirmed_filename(self):
-        from web import _last_artifact_summary
+        from workspace import _last_artifact_summary
         slides = [{"kind": "title", "title": "Первый слайд"}]
         result = decks.agent_save_presentation("имя_файла", "Титул", slides, template="__none__")
         messages = [{"role": "assistant", "tool_calls": [

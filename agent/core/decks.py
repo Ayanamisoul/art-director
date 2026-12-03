@@ -5,6 +5,7 @@
 """
 import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -105,7 +106,8 @@ def save_edited(name: str, title: str, subtitle: str, slides: list[dict],
                 with measure_with(custom_font), track_text_regions() as regions:
                     build_presentation(staged, payload, theme or None, template=source,
                                        template_images=theme.get("template_images", "auto"))
-                render_pptx_previews(staged, regions=regions)
+                if sys.platform != "emscripten":
+                    render_pptx_previews(staged, regions=regions)
                 break
             except SlideFitError as exc:
                 idx = exc.index

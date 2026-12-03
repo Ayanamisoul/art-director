@@ -18,6 +18,11 @@ ARTIFACTS_SERVER = Path(__file__).parent / "mcp_servers" / "artifacts.py"
 MAX_TOOL_ROUNDS = 5  # защита от бесконечного цикла вызовов
 
 
+async def complete_turn(backend, messages, tools):
+    return await asyncio.to_thread(complete, backend["base_url"], backend["api_key"],
+                                   backend["model"], messages, tools=tools)
+
+
 async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                       log: list[str] | None = None, *, output_format: str = "",
                       selections: dict | None = None) -> str:
@@ -39,8 +44,7 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
     tools = admin.permitted_tools(settings, output_format, tools)
     available = {t["function"]["name"] for t in tools}
     for _ in range(MAX_TOOL_ROUNDS):
-        message = await asyncio.to_thread(complete, backend["base_url"], backend["api_key"],
-                                          backend["model"], messages, tools=tools)
+        message = await complete_turn(backend, messages, tools)
         messages.append(message)  # важно: с tool_calls, чтобы модель видела свои вызовы
 
         if not message.get("tool_calls"):

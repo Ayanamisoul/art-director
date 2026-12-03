@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from prompts import SKILLS
@@ -94,6 +93,8 @@ def schema(connection):
 
 
 async def invoke(connection, args):
+    import httpx
+
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(connection.url, json={"query": str(args["query"])})
         response.raise_for_status()

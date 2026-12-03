@@ -169,8 +169,9 @@ def render_landing(title: str, lead: str, sections: list[dict], profile: str,
         css += (f"\n@font-face {{font-family: Uploaded; src: url('{url}') format('truetype');}}"
                 "\n:root {--font: Uploaded, sans-serif;}")
     return f"""<!DOCTYPE html>
-<html lang="ru" data-profile="{profile}">
+<html lang="ru" data-profile="{escape(profile)}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 <meta name="description" content="{lead or title}"><title>{title}</title>
 <style>{css}</style></head>
 <body id="top">{header}<main><section class="hero"><div class="wrap hero-inner">{hero}</div></section>

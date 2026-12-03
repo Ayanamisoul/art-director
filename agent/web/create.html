@@ -7,7 +7,9 @@
   <link rel="stylesheet" href="/static/ui.css">
   <link rel="stylesheet" href="/static/create.css?v=3">
   <script src="/static/font-upload.js" defer></script>
-  <script src="/static/create.js?v=5" defer></script>
+  <script src="/static/create.js?v=6" defer></script>
+<script type="importmap">{"imports":{"@web-ppt/core":"/runtime/ppt/core.js","@web-ppt/core/pdf":"/runtime/ppt/pdf.js","@web-ppt/core/zip":"/runtime/ppt/zip.js","fflate":"/runtime/fflate.mjs"}}</script>
+<script src="/static/local-workspace.js"></script>
 </head>
 <body>
   <header class="site-header">
@@ -16,7 +18,7 @@
   </header>
   <main>
     <h1>Новая презентация</h1>
-    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Скачайте файл в течение часа после создания.</p>
+    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Файлы сохраняются в этом браузере.</p>
     <div class="studio"><div>
     <form autocomplete="off" id="creator" action="/api/create-presentation" method="post" enctype="multipart/form-data">
       <fieldset id="inputs" disabled>

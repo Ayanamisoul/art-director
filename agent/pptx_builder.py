@@ -19,6 +19,7 @@
 import copy
 from difflib import SequenceMatcher
 import re
+import sys
 import zipfile
 from pathlib import Path
 
@@ -315,7 +316,7 @@ def build_presentation(path: Path, data: dict, theme: dict | None = None,
                 t["accent"] = accent
         # карта дизайна: фирменный шрифт + положение логотипа на листах
         try:
-            analysis = _template_analysis(template)
+            analysis = {} if sys.platform == "emscripten" else _template_analysis(template)
         except Exception as exc:
             print("Template analysis unavailable")
             analysis = {}

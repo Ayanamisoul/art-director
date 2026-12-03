@@ -41,20 +41,19 @@ function addMsg(role, text, tools, validation, saved) {
 function esc(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
 
 async function renderSlidesPreview(container, name) {
-  const r = await fetch('/api/presentation/' + encodeURIComponent(name));
+  const r = await workspace.fetch('/api/presentation/' + encodeURIComponent(name));
   if (!r.ok) return;
   const wrap = document.createElement('div');
   wrap.className = 'pv-wrap';
   // настоящие рендеры слайдов (если готовы) вместо CSS-схемы — они показывают
   // реальный дизайн шаблона, как в PowerPoint
-  const pv = await fetch('/api/presentation/' + encodeURIComponent(name) + '/previews')
-    .then(x => x.json()).catch(() => ({ready: false}));
+  const pv = await workspace.previews(name).catch(() => ({ready: false}));
   if (pv.ready) {
     for (let i = 1; i <= pv.count; i++) {
       const img = document.createElement('img');
       img.className = 'pv-shot';
       img.loading = 'lazy';
-      img.src = '/previews/' + encodeURIComponent(name) + '/p' + i + '.png?v=' + encodeURIComponent(pv.version || '');
+      workspace.slideUrl(name, i).then(url => { img.src = url; }).catch(() => img.remove());
       img.alt = 'Слайд ' + i;
       wrap.appendChild(img);
     }
@@ -80,19 +79,14 @@ function addPdfLink(container, format, name) {
   const button = document.createElement('button');
   button.className = 'pdf-btn';
   button.type = 'button';
-  button.textContent = 'Скачать PDF';
+  const label = format === 'landing' ? 'Печать / PDF' : 'Скачать PDF';
+  button.textContent = label;
   button.onclick = async () => {
     button.disabled = true;
     button.textContent = 'Готовлю PDF…';
     try {
-      const response = await fetch('/api/' + format + '/' + encodeURIComponent(name) + '/pdf', {method: 'POST'});
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.detail || 'Ошибка экспорта');
-      const link = document.createElement('a');
-      link.href = result.file;
-      link.download = name + '.pdf';
-      link.click();
-      button.textContent = 'Скачать PDF';
+      await workspace.savePdf(format, name);
+      button.textContent = label;
     } catch (err) {
       button.textContent = 'Повторить экспорт PDF';
       note(String(err.message || err), true);
@@ -103,12 +97,13 @@ function addPdfLink(container, format, name) {
   container.appendChild(button);
 }
 
-function renderHtmlPreview(container, name) {
+async function renderHtmlPreview(container, name) {
   const f = document.createElement('iframe');
   f.className = 'landing-pv';
   f.title = 'Предпросмотр лендинга';
   f.setAttribute('sandbox', '');
-  f.src = '/files/' + encodeURIComponent(name) + '.html';
+  try { f.src = await workspace.fileUrl('/files/' + encodeURIComponent(name) + '.html'); }
+  catch { return; }
   container.appendChild(f);
   const link = document.createElement('a');
   link.className = 'big-edit-btn';
@@ -127,13 +122,18 @@ function renderHtmlPreview(container, name) {
 }
 
 async function refreshFiles() {
-  const r = await fetch('/api/files');
+  const r = await workspace.fetch('/api/files');
   const data = await r.json();
   filesEl.innerHTML = '';
   data.files.forEach(name => {
     const a = document.createElement('a');
     a.className = 'file-link';
-    a.href = '/files/' + encodeURIComponent(name);
+    a.href = '#';
+    a.onclick = async event => {
+      event.preventDefault();
+      try { workspace.download(await workspace.file('/files/' + encodeURIComponent(name)), name); }
+      catch (err) { note(err.message, true); }
+    };
     a.textContent = name;
     a.target = '_blank';
     filesEl.appendChild(a);
@@ -164,7 +164,7 @@ function setPresentation(name) {
 }
 
 async function goChat(name) {
-  const r = await fetch('/api/session/for-presentation', {
+  const r = await workspace.fetch('/api/session/for-presentation', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({name}),
@@ -179,7 +179,7 @@ const restoreId = new URLSearchParams(location.search).get('session');
 
 async function restoreSession(id) {
   try {
-    const r = await fetch('/api/session/' + encodeURIComponent(id));
+    const r = await workspace.fetch('/api/session/' + encodeURIComponent(id));
     if (!r.ok) return;
     const data = await r.json();
     sessionId = data.id;
@@ -213,7 +213,7 @@ form.addEventListener('submit', async (e) => {
   try {
     const fontInput = document.getElementById('chat-font');
     const font = fontInput.files.length ? await uploadFont(fontInput.files[0]) : null;
-    const r = await fetch('/api/chat', {
+    const r = await workspace.fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({message: text, session_id: sessionId,
@@ -255,7 +255,7 @@ function updateFormatControls() {
   document.getElementById('photo-choice').hidden = formatEl.value === 'landing' || !/\.pdf$/i.test(deckTemplate);
 }
 async function refreshTemplates(selectName) {
-  const list = await fetch('/api/templates').then(r => r.json());
+  const list = await workspace.fetch('/api/templates').then(r => r.json());
   newestTemplate = list.newest || '';
   const previous = selectName ?? templateEl.value;
   templateEl.replaceChildren(new Option('Авто — по последнему шаблону', ''), new Option('Без шаблона', '__none__'));
@@ -266,7 +266,7 @@ async function refreshTemplates(selectName) {
 templateEl.addEventListener('change', async () => {
   updateFormatControls();
   try {
-    const response = await fetch('/api/templates/preferred', {
+    const response = await workspace.fetch('/api/templates/preferred', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name: templateEl.value})
     });
@@ -275,7 +275,7 @@ templateEl.addEventListener('change', async () => {
 });
 formatEl.addEventListener('change', updateFormatControls);
 async function refreshProfiles(selectName) {
-  const styles = await fetch('/api/landing/profiles').then(r => r.json());
+  const styles = await workspace.fetch('/api/landing/profiles').then(r => r.json());
   const previous = selectName ?? profileEl.value;
   profileEl.replaceChildren(new Option('Авто — встроенный стиль или свежий пример', ''));
   for (const [id, label] of Object.entries(styles.profiles)) profileEl.add(new Option(label, id));
@@ -284,8 +284,8 @@ async function refreshProfiles(selectName) {
 }
 async function initializeSettings() {
   const [pref, styles] = await Promise.all([
-    fetch('/api/templates/preferred').then(r => r.json()),
-    fetch('/api/landing/profiles').then(r => r.json())
+    workspace.fetch('/api/templates/preferred').then(r => r.json()),
+    workspace.fetch('/api/landing/profiles').then(r => r.json())
   ]);
   for (const [id, label] of Object.entries(styles.profiles)) profileEl.add(new Option(label, id));
   for (const name of styles.examples || []) profileEl.add(new Option(name, name));
@@ -322,7 +322,7 @@ async function uploadOne(file) {
   const fd = new FormData();
   fd.append('file', file);
   try {
-    const r = await fetch(kind.url, { method: 'POST', body: fd });
+    const r = await workspace.fetch(kind.url, { method: 'POST', body: fd });
     const res = await r.json();
     if (res.ok) {
       let text = `Загружен файл «${res.name}».`;
@@ -344,6 +344,7 @@ async function uploadOne(file) {
     pill.classList.add('err');
   }
   refreshFiles();
+  refreshAssets();
 }
 
 function note(text, isError) {
@@ -400,7 +401,7 @@ document.addEventListener('paste', async e => {
 
 // ---------- список чатов: открыть / удалить ----------
 async function refreshChats() {
-  const r = await fetch('/api/sessions');
+  const r = await workspace.fetch('/api/sessions');
   const data = await r.json();
   const box = document.getElementById('chats');
   box.innerHTML = '';
@@ -417,7 +418,7 @@ async function refreshChats() {
     del.textContent = '×';
     del.onclick = async () => {
       if (!confirm('Удалить этот чат? История пропадёт (файлы презентаций останутся).')) return;
-      await fetch('/api/session/' + encodeURIComponent(s.id), { method: 'DELETE' });
+      await workspace.fetch('/api/session/' + encodeURIComponent(s.id), { method: 'DELETE' });
       if (sessionId === s.id) location.href = '/';
       else refreshChats();
     };
@@ -432,7 +433,7 @@ refreshChats();
 
 // ---------- картинки пользователя: список + удаление ----------
 async function refreshAssets() {
-  const r = await fetch('/api/assets');
+  const r = await workspace.fetch('/api/assets');
   const data = await r.json();
   const box = document.getElementById('assets');
   box.innerHTML = '';
@@ -440,7 +441,7 @@ async function refreshAssets() {
     const row = document.createElement('div');
     row.className = 'asset-item';
     const img = document.createElement('img');
-    img.src = '/assets/' + encodeURIComponent(name);
+    workspace.fileUrl('/assets/' + encodeURIComponent(name)).then(url => { img.src = url; }).catch(() => {});
     const span = document.createElement('span');
     span.textContent = name;
     const del = document.createElement('button');
@@ -449,7 +450,7 @@ async function refreshAssets() {
     del.textContent = '×';
     del.onclick = async () => {
       if (!confirm('Удалить картинку «' + name + '»? Из слайдов она не пропадёт — только из активов.')) return;
-      await fetch('/api/assets/' + encodeURIComponent(name), { method: 'DELETE' });
+      await workspace.fetch('/api/assets/' + encodeURIComponent(name), { method: 'DELETE' });
       refreshAssets();
     };
     row.appendChild(img); row.appendChild(span); row.appendChild(del);

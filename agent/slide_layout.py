@@ -5,6 +5,7 @@ from functools import lru_cache
 from io import BytesIO
 from math import floor
 from pathlib import Path
+import sys
 
 from PIL import Image, ImageFont, ImageOps
 
@@ -72,6 +73,10 @@ def _face(name):
             return ImageFont.truetype(face + ".ttf", 100)
         except OSError:
             continue
+    if sys.platform == "emscripten":
+        import fitz
+
+        return ImageFont.truetype(BytesIO(fitz.Font("cjk").buffer), 100)
     return ImageFont.load_default(size=100)
 
 

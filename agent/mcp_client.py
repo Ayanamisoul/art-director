@@ -4,13 +4,17 @@
 Жизненный цикл: connect() -> ... работаем ... -> close().
 Сервер живёт, пока жив toolbox.
 """
+from __future__ import annotations
+
 import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
 
 from core.temporary import ENV, WORKSPACE
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+
+if sys.platform != "emscripten":
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
 
 
 class MCPToolbox:

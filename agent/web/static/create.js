@@ -15,7 +15,7 @@ const retryPreview = document.querySelector('#retry-preview');
 const useSample = document.querySelector('#use-sample');
 let activeDeck = null;
 
-function showSlide(index) {
+async function showSlide(index) {
   const deck = activeDeck;
   if (!deck || index < 1 || index > deck.pages) return;
   deck.index = index;
@@ -27,7 +27,12 @@ function showSlide(index) {
   slideImage.hidden = false;
   previewNote.textContent = '';
   retryPreview.hidden = true;
-  slideImage.src = '/previews/' + encodeURIComponent(deck.name) + '/p' + index + '.png?v=' + encodeURIComponent(deck.version);
+  try {
+    const url = await workspace.slideUrl(deck.name, index);
+    if (activeDeck !== deck || deck.index !== index) { URL.revokeObjectURL(url); return; }
+    if (slideImage.src.startsWith('blob:')) URL.revokeObjectURL(slideImage.src);
+    slideImage.src = url;
+  } catch { if (activeDeck === deck) slideImage.onerror(); }
 }
 
 previous.onclick = () => showSlide(activeDeck.index - 1);
@@ -49,9 +54,7 @@ async function loadPreview(deck) {
   retryPreview.hidden = true;
   previewNote.textContent = 'Открываем слайды…';
   try {
-    const response = await fetch('/api/presentation/' + encodeURIComponent(deck.name) + '/previews', {cache: 'no-store'});
-    if (!response.ok) throw new Error();
-    const info = await response.json();
+    const info = await workspace.previews(deck.name);
     if (activeDeck !== deck) return;
     if (!info.ready || !info.count) throw new Error();
     deck.pages = info.count;
@@ -154,7 +157,7 @@ async function uploadImages() {
       const body = new FormData();
       body.append('file', attachment.file);
       body.append('slide_attachment', 'true');
-      const response = await fetch('/api/assets', {method: 'POST', body});
+      const response = await workspace.fetch('/api/assets', {method: 'POST', body});
       const saved = await response.json();
       if (!response.ok || !saved.ok) throw new Error(saved.detail || 'Не удалось загрузить ' + attachment.file.name);
       attachment.savedName = saved.name;
@@ -200,11 +203,12 @@ form.addEventListener('submit', async event => {
         + 'Используй эти точные имена файлов в поле image:\n' + names.join('\n'));
       report('Готовим слайды с вашими изображениями…');
     }
-    const response = await fetch(form.action, {method: 'POST', body: data});
+    const response = await workspace.fetch(form.action, {method: 'POST', body: data});
     const answer = await response.json().catch(() => ({}));
     if (!response.ok || !answer.file) throw new Error(typeof answer.detail === 'string' ? answer.detail : 'Не удалось собрать презентацию.');
     const download = document.querySelector('#download');
-    download.href = answer.file;
+    if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
+    download.href = await workspace.fileUrl(answer.file);
     download.download = (answer.title || 'Презентация') + '.pptx';
     document.querySelector('#result-title').textContent = answer.title;
     document.querySelector('#count').textContent = 'Слайдов: ' + answer.slides;

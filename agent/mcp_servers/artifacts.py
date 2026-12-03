@@ -11,16 +11,11 @@ import json
 import sys
 from pathlib import Path
 
-from mcp.server.mcpserver import MCPServer
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # доступ к agent/
 from core import assets, artifacts, decks, templates
-from core.previews import render_pptx_previews  # noqa: F401 (используется через decks)
-
-mcp = MCPServer("artifacts")
+from tool_names import ARTIFACT_TOOLS
 
 
-@mcp.tool()
 def save_html(name: str, html: str) -> str:
     """Сохранить HTML-страницу на диск. name — короткое имя без расширения,
     html — полный код страницы. Перед сохранением страница проходит проверку
@@ -29,7 +24,6 @@ def save_html(name: str, html: str) -> str:
     return artifacts.save_html(name, html)
 
 
-@mcp.tool()
 def save_landing(name: str, title: str, lead: str, sections: list[dict], profile: str = "",
                  brand: str = "", cta: str = "", image: str = "", font_id: str = "") -> str:
     """Создать автономный HTML-лендинг по образцу. Передавай контент, оформление собирается локально.
@@ -43,7 +37,6 @@ def save_landing(name: str, title: str, lead: str, sections: list[dict], profile
     return artifacts.save_landing(name, title, lead, sections, profile, brand, cta, image, font_id)
 
 
-@mcp.tool()
 def get_landing(name: str) -> str:
     """Прочитать исходные тексты и стиль сохранённого лендинга для точечной правки."""
     brief = artifacts.read_landing(name)
@@ -52,14 +45,12 @@ def get_landing(name: str) -> str:
     return json.dumps(brief, ensure_ascii=False)
 
 
-@mcp.tool()
 def html_to_pdf(name: str) -> str:
     """Конвертировать ранее сохранённый HTML (save_html) в PDF.
     name — то же имя, что передавали в save_html. Возвращает путь к PDF."""
     return artifacts.html_to_pdf(name)
 
 
-@mcp.tool()
 def save_presentation(name: str, title: str, slides: list[dict], subtitle: str = "",
                       accent_color: str = "", template_images: str | None = None,
                       template: str = "", font_id: str = "") -> str:
@@ -98,7 +89,6 @@ def save_presentation(name: str, title: str, slides: list[dict], subtitle: str =
                                          font_id=font_id)
 
 
-@mcp.tool()
 def get_presentation(name: str) -> str:
     """Прочитать текущую структуру презентации (JSON: title, subtitle, slides,
     theme). Вызови ПЕРЕД правками существующей презентации, чтобы не потерять
@@ -107,7 +97,6 @@ def get_presentation(name: str) -> str:
     return decks.get_presentation_text(name)
 
 
-@mcp.tool()
 def list_images() -> str:
     """Список изображений, загруженных пользователем (логотипы, фото).
     Их имена можно ставить в поле "image" текстового слайда — но только если
@@ -115,7 +104,6 @@ def list_images() -> str:
     return assets.text_list()
 
 
-@mcp.tool()
 def read_template(name: str, start: int = 1, count: int = 5) -> str:
     """Посмотреть исходный текст шаблона до адаптации. Для PPTX возвращает номера слайдов
     и ID текстовых полей, для PDF — текст страниц. start — с 1, count — от 1 до 20.
@@ -123,17 +111,20 @@ def read_template(name: str, start: int = 1, count: int = 5) -> str:
     return json.dumps(templates.read_template(name, start, count), ensure_ascii=False)
 
 
-@mcp.tool()
 def list_templates() -> str:
     """Список исходных презентаций .pptx и .pdf. Самый свежий — последний."""
     return templates.text_list()
 
 
-@mcp.tool()
 def list_artifacts() -> str:
     """Показать список сохранённых файлов (HTML, PDF, PPTX)."""
     return artifacts.list_text()
 
 
 if __name__ == "__main__":
-    mcp.run()  # stdio: общается с MCP-клиентом через stdin/stdout
+    from mcp.server.mcpserver import MCPServer
+
+    mcp = MCPServer("artifacts")
+    for name in ARTIFACT_TOOLS:
+        mcp.tool()(globals()[name])
+    mcp.run()

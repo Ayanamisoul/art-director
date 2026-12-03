@@ -6,6 +6,8 @@
 <title>Арт-директор</title>
 <link rel="stylesheet" href="/static/ui.css">
 <link rel="stylesheet" href="/static/style.css?v=4">
+<script type="importmap">{"imports":{"@web-ppt/core":"/runtime/ppt/core.js","@web-ppt/core/pdf":"/runtime/ppt/pdf.js","@web-ppt/core/zip":"/runtime/ppt/zip.js","fflate":"/runtime/fflate.mjs"}}</script>
+<script src="/static/local-workspace.js"></script>
 </head>
 <body>
 <header class="site-header">
@@ -40,7 +42,7 @@
   <aside>
     <h2>Библиотека</h2>
     <button class="new-chat" onclick="location.href='/workspace'">Новый чат</button>
-    <div class="hint">Файлы временные. Скачайте результат в течение часа после создания.</div>
+    <div class="hint">Файлы этой библиотеки хранятся в вашем браузере.</div>
     <button class="upload-btn" onclick="document.getElementById('up-img').click()"> Загрузить изображение</button>
     <button class="upload-btn" onclick="document.getElementById('up-tpl').click()">Загрузить шаблон PPTX/PDF или пример лендинга (HTML)</button>
     <input type="file" id="up-img" accept="image/*" multiple hidden>
@@ -54,6 +56,6 @@
   </aside>
 </div>
 <script src="/static/font-upload.js"></script>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
 </body>
 </html>

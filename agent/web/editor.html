@@ -6,6 +6,8 @@
 <title>Редактор презентации — Арт-директор</title>
 <link rel="stylesheet" href="/static/ui.css">
 <link rel="stylesheet" href="/static/editor.css">
+<script type="importmap">{"imports":{"@web-ppt/core":"/runtime/ppt/core.js","@web-ppt/core/pdf":"/runtime/ppt/pdf.js","@web-ppt/core/zip":"/runtime/ppt/zip.js","fflate":"/runtime/fflate.mjs"}}</script>
+<script src="/static/local-workspace.js"></script>
 </head>
 <body>
 <header class="site-header">
@@ -50,16 +52,16 @@ function changed() {
 const KINDS = { title: 'Титульный', content: 'Текстовый', section: 'Раздел', closing: 'Финальный' };
 
 async function load() {
-  const ar = await fetch('/api/assets');
+  const ar = await workspace.fetch('/api/assets');
   ASSETS = (await ar.json()).files;
-  const r = await fetch(deckUrl);
+  const r = await workspace.fetch(deckUrl);
   if (!r.ok) { document.getElementById('status').textContent = 'не найдено: ' + name; return; }
   data = await r.json();
   if (data.theme?.template && data.slides.some(s => s.source_slide)) {
     const batches = new Set(data.slides.filter(s => s.source_slide)
       .map(s => 1 + 20 * Math.floor((s.source_slide - 1) / 20)));
     for (const start of batches) {
-      const outline = await fetch('/api/templates/' + encodeURIComponent(data.theme.template)
+      const outline = await workspace.fetch('/api/templates/' + encodeURIComponent(data.theme.template)
         + '/outline?start=' + start + '&count=20')
         .then(r => r.ok ? r.json() : null).catch(() => null);
       for (const slide of outline?.slides || []) sourceFields.set(slide.source_slide, slide.fields);
@@ -200,8 +202,7 @@ function renderEditor() {
 
 async function refreshPreview() {
   const box = document.getElementById('preview');
-  const info = await fetch(deckUrl + '/previews', {cache: 'no-store'})
-    .then(r => r.ok ? r.json() : null).catch(() => null);
+  const info = await workspace.previews(name).catch(() => null);
   if (!data.theme?.template && (dirty || !info?.ready)) { renderPreview(); return; }
   box.replaceChildren();
   const note = document.createElement('p');
@@ -210,16 +211,16 @@ async function refreshPreview() {
   box.appendChild(note);
   if (!info?.ready) {
     const link = document.createElement('a');
-    link.href = '/files/' + encodeURIComponent(name) + '.pptx';
+    link.href = await workspace.fileUrl('/files/' + encodeURIComponent(name) + '.pptx');
+    link.download = name + '.pptx';
     link.textContent = 'Открыть сохранённый PPTX';
     box.appendChild(link);
     return;
   }
-  const revision = encodeURIComponent(info.version);
   for (let i = 1; i <= info.count; i++) {
     const img = document.createElement('img');
     img.alt = 'Слайд ' + i;
-    img.src = '/previews/' + encodeURIComponent(name) + '/p' + i + '.png?v=' + revision;
+    workspace.slideUrl(name, i).then(url => { img.src = url; }).catch(() => img.remove());
     box.appendChild(img);
   }
 }
@@ -252,9 +253,11 @@ function renderPreview() {
         }).join('')}</ul>`;
       div.className = 'pv-slide pv-content' + (dense ? ' dense' : '');
       div.innerHTML = `<div class="bar" style="background:${accent}"></div>` + (s.image
-        ? `<div class="pv-flex"><div class="txt">${text}</div><img src="/assets/${encodeURIComponent(s.image)}"></div>`
+        ? `<div class="pv-flex"><div class="txt">${text}</div><img data-asset="${encodeURIComponent(s.image)}"></div>`
         : text);
     }
+    const picture = div.querySelector('[data-asset]');
+    if (picture) workspace.fileUrl('/assets/' + picture.dataset.asset).then(url => { picture.src = url; }).catch(() => {});
     box.appendChild(div);
   });
 }
@@ -265,11 +268,9 @@ async function exportPdf(btn) {
   if (saving || (dirty && !await save()) || dirty) return;
   btn.textContent = 'Готовлю PDF…';
   try {
-    const r = await fetch(deckUrl + '/pdf', { method: 'POST' });
-    const res = await r.json();
-    if (res.ok) { window.open(res.file, '_blank'); btn.textContent = 'Сохранить в PDF'; }
-    else { btn.textContent = ' ' + (res.detail || 'ошибка'); }
-  } catch (err) { btn.textContent = ' ' + err; }
+    await workspace.savePdf('presentation', name);
+    btn.textContent = 'Скачать PDF';
+  } catch (err) { btn.textContent = err.message; }
 }
 
 async function save() {
@@ -280,7 +281,7 @@ async function save() {
   data.subtitle = document.getElementById('p-subtitle').value;
   const st = document.getElementById('status');
   try {
-    const r = await fetch(deckUrl, {
+    const r = await workspace.fetch(deckUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     });
     const res = await r.json();
@@ -293,7 +294,8 @@ async function save() {
         st.className = 'ok';
         st.textContent = added > 0 ? 'Сохранено. Слайдов после разбиения: ' + res.slides.length + ' · ' : 'Сохранено · ';
         const link = document.createElement('a');
-        link.href = res.file;
+        link.href = await workspace.fileUrl(res.file);
+        link.download = name + '.pptx';
         link.target = '_blank';
         link.textContent = 'открыть PPTX';
         st.appendChild(link);

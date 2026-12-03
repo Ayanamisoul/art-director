@@ -10,7 +10,7 @@ from PIL import Image
 from pptx import Presentation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-import web
+import workspace as web
 from core import assets, sessions, templates
 from core import decks, fonts
 import pptx_builder

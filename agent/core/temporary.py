@@ -1,44 +1,23 @@
-"""Р’СЂРµРјРµРЅРЅРѕРµ С…СЂР°РЅРёР»РёС‰Рµ РѕРґРЅРѕРіРѕ Р·Р°РїСѓСЃРєР°. Р”РѕС‡РµСЂРЅРёР№ MCP РїРѕР»СѓС‡Р°РµС‚ С‚РѕС‚ Р¶Рµ РєР°С‚Р°Р»РѕРі."""
+"""Рабочий каталог локального процесса или браузера."""
 import atexit
 import hashlib
 import os
 from pathlib import Path
 import shutil
-import sqlite3
+import sys
 import tempfile
 import threading
 import time
 
-TTL = 3600
+if sys.platform != "emscripten":
+    import sqlite3
+
+ABANDONED_GRACE = 3600
 INTERVAL = 60
 _install = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:16]
 BASE = Path(tempfile.gettempdir()) / ("art-director-" + _install)
 BASE.mkdir(mode=0o700, exist_ok=True)
 ENV = "ART_DIRECTOR_WORKSPACE"
-_directories = ("assets", "templates", "artifacts", "artifacts/previews", "fonts", "landing_examples", "scratch")
-
-
-def expire(root, now):
-    keep = {root / name for name in _directories}
-    for name in _directories:
-        directory = root / name
-        if directory.parent != root:
-            continue
-        for folder, _, files in os.walk(directory, topdown=False):
-            folder = Path(folder)
-            for filename in files:
-                path = folder / filename
-                try:
-                    if path.stat().st_mtime <= now - TTL:
-                        path.unlink()
-                except OSError:
-                    continue  # С„Р°Р№Р» РјРѕР¶РµС‚ Р±С‹С‚СЊ РѕС‚РєСЂС‹С‚ Office; РїРѕРІС‚РѕСЂРёРј С‡РµСЂРµР· РјРёРЅСѓС‚Сѓ
-            if folder not in keep:
-                try:
-                    if folder.stat().st_mtime <= now - TTL:
-                        folder.rmdir()
-                except OSError:
-                    pass
 
 
 def reap_abandoned(current):
@@ -46,9 +25,9 @@ def reap_abandoned(current):
         if path == current or path.is_symlink() or not path.is_dir():
             continue
         try:
-            if time.time() - path.stat().st_mtime < TTL:
+            if time.time() - path.stat().st_mtime < ABANDONED_GRACE:
                 continue
-            # Р–РёРІРѕР№ РІР»Р°РґРµР»РµС† РґРµСЂР¶РёС‚ Р±Р»РѕРєРёСЂРѕРІРєСѓ РґРѕ Р·Р°РІРµСЂС€РµРЅРёСЏ РїСЂРѕС†РµСЃСЃР°.
+            # Активный процесс держит блокировку до завершения.
             conn = sqlite3.connect(path / ".owner", timeout=0)
             try:
                 conn.execute("BEGIN EXCLUSIVE")
@@ -60,11 +39,13 @@ def reap_abandoned(current):
 
 
 def _workspace():
+    if sys.platform == "emscripten":
+        return Path("/materials")
     inherited = os.getenv(ENV)
     if inherited:
         path = Path(inherited).resolve()
         if path.parent != BASE.resolve() or not path.name.startswith("run-") or not path.is_dir():
-            raise RuntimeError("РќРµРІРµСЂРЅС‹Р№ РІСЂРµРјРµРЅРЅС‹Р№ РєР°С‚Р°Р»РѕРі MCP.")
+            raise RuntimeError("Неверный временный каталог MCP.")
         return path
     temp = tempfile.TemporaryDirectory(prefix="run-", dir=BASE, ignore_cleanup_errors=True)
     path = Path(temp.name)
@@ -75,7 +56,6 @@ def _workspace():
     def sweep():
         reap_abandoned(path)
         while not stop.wait(INTERVAL):
-            expire(path, time.time())
             reap_abandoned(path)
 
     thread = threading.Thread(target=sweep, daemon=True, name="temporary-materials")

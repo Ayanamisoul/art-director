@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from core import admin
+from tool_names import ARTIFACT_TOOLS, BROWSER_TOOLS
 
 
 def authorize(credentials: HTTPBasicCredentials = Depends(HTTPBasic())):
@@ -17,7 +18,7 @@ def authorize(credentials: HTTPBasicCredentials = Depends(HTTPBasic())):
         raise HTTPException(401, "Неверные данные входа", headers={"WWW-Authenticate": "Basic"})
 
 
-def routes(toolbox):
+def routes():
     router = APIRouter(dependencies=[Depends(authorize)])
 
     @router.get("/admin")
@@ -26,13 +27,13 @@ def routes(toolbox):
 
     @router.get("/api/admin")
     async def read():
-        return {"settings": admin.load(), "tools": [t.name for t in toolbox.tools if t.name != "save_html"]}
+        return {"settings": admin.load(), "tools": BROWSER_TOOLS}
 
     @router.put("/api/admin")
     async def update(settings: admin.Settings):
         if settings.revision != admin.load().revision:
             raise HTTPException(409, "Настройки изменились. Обновите страницу.")
-        if {c.name for c in settings.connections} & {t.name for t in toolbox.tools}:
+        if {c.name for c in settings.connections} & set(ARTIFACT_TOOLS):
             raise HTTPException(422, "Такое имя уже есть у встроенного инструмента.")
         settings.revision += 1
         admin.save(settings)

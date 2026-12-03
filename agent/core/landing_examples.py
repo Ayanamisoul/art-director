@@ -67,6 +67,15 @@ def accept_upload_bytes(name: str, data: bytes, designer=None) -> dict:
     designer — callable(system, user) -> str; по умолчанию настроенная модель.
     Недоступная модель не ломает загрузку: стиль собирается из токенов.
     """
+    path, cleaned, replaced = prepare_upload(name, data)
+    try:
+        css = landing_design.read_design(cleaned, designer or landing_design.model_designer())
+    except Exception as exc:
+        return save_profile(path, cleaned, replaced, error=exc)
+    return save_profile(path, cleaned, replaced, css=css)
+
+
+def prepare_upload(name, data):
     name = Path(name or "example.html").name
     if Path(name).suffix.lower() != ".html":
         raise ValueError("Для примера лендинга нужен файл .html")
@@ -80,17 +89,20 @@ def accept_upload_bytes(name: str, data: bytes, designer=None) -> dict:
         staged.write_text(cleaned, encoding="utf-8")
         staged.replace(path)
 
+    return path, cleaned, replaced
+
+
+def save_profile(path, cleaned, replaced, css='', error=None):
     notes: list[str] = []
     css_source = "model"
-    if designer is None:
-        designer = landing_design.model_designer()
-    try:
-        css = landing_design.read_design(cleaned, designer)
-    except Exception as exc:  # модель недоступна или дважды дала негодный CSS
+    if error is not None:
         css = landing_design.generate_css(landing_design.extract_tokens(cleaned))
+        if landing_design.validate_profile_css(css):
+            tokens = landing_design.extract_tokens('')
+            css = landing_design.generate_css(tokens)
         css_source = "fallback"
         notes.append("Стиль упрощён: модель недоступна или ответ не прошёл проверку "
-                     f"({type(exc).__name__}). Загрузите файл заново, чтобы повторить.")
+                     f"({type(error).__name__}). Загрузите файл заново, чтобы повторить.")
     with tempfile.TemporaryDirectory(dir=EXAMPLES_DIR) as folder:
         staged = Path(folder) / (path.stem + ".css")
         staged.write_text(css, encoding="utf-8")

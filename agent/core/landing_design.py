@@ -484,10 +484,20 @@ def read_design(html_text: str, chat) -> str:
     chat(system, user) -> str. Одна повторная попытка с перечнем ошибок;
     после второй неудачи — DesignError. Отсутствующий :root дописываем сами.
     """
+    design = design_steps(html_text)
+    system, payload = next(design)
+    while True:
+        try:
+            system, payload = design.send(chat(system, payload))
+        except StopIteration as result:
+            return result.value
+
+
+def design_steps(html_text):
     payload = prepare_model_input(html_text)
     feedback = ""
     for _ in range(2):
-        answer = chat(DESIGNER_SYSTEM, payload + feedback)
+        answer = yield DESIGNER_SYSTEM, payload + feedback
         css = _strip_fences(answer)
         issues = validate_profile_css(css)
         if issues == [ROOT_ISSUE]:

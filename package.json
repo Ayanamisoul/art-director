@@ -1,0 +1,9 @@
+{
+  "name": "art-director",
+  "dependencies": {
+    "@bentopdf/pymupdf-wasm": "0.11.16",
+    "@web-ppt/core": "0.8.0",
+    "fflate": "0.8.3"
+  },
+  "private": true
+}
