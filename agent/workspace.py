@@ -53,17 +53,9 @@ async def lifespan(app: FastAPI):
     logging.getLogger("uvicorn.access").disabled = True
     await toolbox.connect()
     print("MCP подключён:", ", ".join(t.name for t in toolbox.tools))
-    async def prune_chats():
-        while True:
-            await asyncio.sleep(60)
-            core_sessions.expire()
-
-    cleaner = asyncio.create_task(prune_chats())
     try:
         yield
     finally:
-        cleaner.cancel()
-        await asyncio.gather(cleaner, return_exceptions=True)
         core_sessions.sessions.clear()
         await toolbox.close()
 

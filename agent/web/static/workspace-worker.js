@@ -3,12 +3,6 @@ const runtime = '/runtime/python/';
 let ready;
 let queue = Promise.resolve();
 let progress;
-let expiresAt;
-
-function expire() {
-  progress?.('expired');
-  self.close();
-}
 
 async function callHost(path, payload) {
   if (path === '/api/client/model') {
@@ -49,13 +43,9 @@ browser.request
 self.onconnect = event => {
   const port = event.ports[0];
   port.onmessage = ({data}) => {
-    if (data.clear || Date.now() >= expiresAt) {
-      expire();
+    if (data.clear) {
+      self.close();
       return;
-    }
-    if (!expiresAt) {
-      expiresAt = Math.min(data.expiresAt, Date.now() + 3600000);
-      setTimeout(expire, Math.max(0, expiresAt - Date.now()));
     }
     queue = queue.then(async () => {
       try {
@@ -63,7 +53,6 @@ self.onconnect = event => {
         if (!ready) progress('Запускаем обработку документов…');
         ready ??= initialize().catch(error => { ready = null; throw error; });
         const {python, request} = await ready;
-        if (Date.now() >= expiresAt) return expire();
         const [status, headers, bytes] = await request(data.method, data.path, data.query, data.headers, new Uint8Array(data.body));
         port.postMessage({id: data.id, status, headers, bytes}, [bytes.buffer]);
       } catch (error) {

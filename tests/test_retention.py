@@ -33,12 +33,14 @@ class RetentionTests(unittest.TestCase):
                     self.assertTrue((path / 'artifacts' / 'result.pptx').is_file())
                 self.assertFalse(abandoned.exists())
 
-    def test_expired_chat_leaves_memory(self):
+    def test_open_workspace_keeps_chat_until_deleted(self):
         with patch.object(sessions, "sessions", {}):
-            old = sessions.ensure(None)
-            fresh = sessions.ensure(None)
-            sessions.save(old)
-            old["_touched"] -= sessions.TTL + 1
-            sessions.expire()
-            self.assertIsNone(sessions.get(old["id"]))
-            self.assertIs(sessions.get(fresh["id"]), fresh)
+            chat = sessions.ensure()
+            chat["presentation"] = "demo"
+            sessions.save(chat)
+            with patch("time.time", return_value=time.time() + 86400):
+                self.assertIs(sessions.get(chat["id"]), chat)
+                self.assertIs(sessions.for_presentation("demo"), chat)
+                self.assertEqual(sessions.summaries()[0]["id"], chat["id"])
+                self.assertTrue(sessions.delete(chat["id"]))
+                self.assertIsNone(sessions.get(chat["id"]))

@@ -1,29 +1,26 @@
 const workspace = (() => {
   let connection;
   const sessionKey = 'art-workspace-v2';
-  const lifetime = 60 * 60 * 1000;
-  let session = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
-  if (!session || session.expiresAt <= Date.now()) {
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-    session = {id, expiresAt: Date.now() + lifetime};
-    sessionStorage.setItem(sessionKey, JSON.stringify(session));
-  }
+  const previous = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
+  const workspaceId = previous?.id || Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const session = JSON.stringify({id: workspaceId});
+  sessionStorage.setItem(sessionKey, session);
 
   function clear() {
-    if (sessionStorage.getItem(sessionKey) !== JSON.stringify(session)) return;
+    if (sessionStorage.getItem(sessionKey) !== session) return;
     connection?.postMessage({clear: true});
     sessionStorage.removeItem(sessionKey);
     location.replace('/');
   }
 
-  function checkExpiry() {
-    if (Date.now() >= session.expiresAt || sessionStorage.getItem(sessionKey) !== JSON.stringify(session)) {
+  function checkSession() {
+    if (sessionStorage.getItem(sessionKey) !== session) {
       location.replace('/');
     }
   }
-  setTimeout(clear, session.expiresAt - Date.now());
-  window.addEventListener('pageshow', checkExpiry);
-  document.addEventListener('visibilitychange', checkExpiry);
+  window.addEventListener('pageshow', checkSession);
+  document.addEventListener('visibilitychange', checkSession);
   document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('clear-workspace')?.addEventListener('click', () => {
       if (confirm('Удалить все материалы и чаты этой вкладки? Скачанные файлы сохранятся.')) clear();
@@ -37,7 +34,7 @@ const workspace = (() => {
   function connect() {
     if (!connection) {
       if (!('SharedWorker' in window)) throw new Error('Включите поддержку SharedWorker или откройте сайт в другом браузере.');
-      const worker = new SharedWorker('/static/workspace-worker.js', {name: 'art-' + session.id, extendedLifetime: true});
+      const worker = new SharedWorker('/static/workspace-worker.js', {name: 'art-' + workspaceId, extendedLifetime: true});
       worker.onerror = () => {
         for (const {reject} of pending.values()) reject(new Error('Не удалось запустить обработку в браузере.'));
         pending.clear();
@@ -67,12 +64,11 @@ const workspace = (() => {
     const id = ++sequence;
     return new Promise((resolve, reject) => {
       pending.set(id, {resolve, reject, onProgress});
-      connection.postMessage({...data, id, expiresAt: session.expiresAt}, [data.body]);
+      connection.postMessage({...data, id}, [data.body]);
     });
   }
 
   async function localFetch(input, init, onProgress) {
-    if (Date.now() >= session.expiresAt) throw new Error('Время сессии истекло.');
     if (input !== '/api/searchable-pdf' && init?.body instanceof FormData) {
       for (const value of init.body.values()) {
         if (value instanceof File && value.size > 32 * 1024 * 1024) {
