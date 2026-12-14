@@ -20,6 +20,13 @@ class Skill(BaseModel):
     enabled: bool = True
 
 
+def _http_url(value: str) -> str:
+    url = urlsplit(value)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
+        raise ValueError("Укажите HTTP(S)-адрес сервиса без пароля.")
+    return value
+
+
 class Connection(BaseModel):
     name: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
     description: str = Field(min_length=1, max_length=1000)
@@ -29,10 +36,21 @@ class Connection(BaseModel):
     @field_validator("url")
     @classmethod
     def http_endpoint(cls, value):
-        url = urlsplit(value)
-        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
-            raise ValueError("Укажите HTTP(S)-адрес сервиса без пароля.")
-        return value
+        return _http_url(value)
+
+
+class ModelBackend(BaseModel):
+    """Модель пула: OpenAI-совместимый API. Ключ необязателен — локальной модели он не нужен."""
+    name: str = Field(min_length=1, max_length=100)
+    base_url: str
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str = Field("", max_length=4000)
+    enabled: bool = True
+
+    @field_validator("base_url")
+    @classmethod
+    def http_endpoint(cls, value):
+        return _http_url(value)
 
 
 class Settings(BaseModel):
@@ -42,10 +60,13 @@ class Settings(BaseModel):
     skills: list[Skill] = Field(default_factory=list)
     disabled: list[str] = Field(default_factory=list)
     connections: list[Connection] = Field(default_factory=list)
+    models: list[ModelBackend] = Field(default_factory=list)
+    chat_model: str = ""
+    judge_model: str = ""
 
     @model_validator(mode="after")
     def distinct_names(self):
-        for rows in (self.skills, self.connections):
+        for rows in (self.skills, self.connections, self.models):
             if len({r.name.casefold() for r in rows}) != len(rows):
                 raise ValueError("Названия должны быть уникальными.")
         return self
@@ -94,8 +115,22 @@ def schema(connection):
 
 async def invoke(connection, args):
     import httpx
-
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(connection.url, json={"query": str(args["query"])})
         response.raise_for_status()
         return response.text[:12000]
+
+
+class ModelUnavailable(ValueError):
+    """Настройка явно указывает на недоступную модель."""
+
+
+def backend(settings, *, judge=False):
+    selected = (settings.judge_model if judge else "") or settings.chat_model
+    if not settings.models and not selected:
+        from config import BACKENDS, DEFAULT_BACKEND
+        return BACKENDS[DEFAULT_BACKEND]
+    for model in settings.models:
+        if model.enabled and (not selected or model.name == selected):
+            return model.model_dump(include={"base_url", "api_key", "model"})
+    raise ModelUnavailable("Выбранная модель недоступна. Проверьте настройки в панели управления.")

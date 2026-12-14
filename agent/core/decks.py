@@ -45,6 +45,33 @@ def picture_names(name: str) -> set[str]:
             slide._element.xpath(".//p:pic/p:nvPicPr/p:cNvPr")}
 
 
+def adaptation_issues(name, template):
+    """Сверяем реальные текстовые рамки и начертания с оригиналом."""
+    from pptx import Presentation
+    from pptx_builder import template_text_shapes
+
+    def signature(slide):
+        fields = {}
+        for shape in template_text_shapes(slide.shapes):
+            if not shape.text.strip():
+                continue
+            fonts = {run.font.name for paragraph in shape.text_frame.paragraphs
+                     for run in paragraph.runs if run.font.name}
+            fields[shape.shape_id] = (shape.left, shape.top, shape.width, shape.height, fonts)
+        return fields
+
+    source = Presentation(template_path(template))
+    result = Presentation(pptx_path(name))
+    if len(source.slides) != len(result.slides):
+        return ["Восстановите порядок и количество слайдов исходной презентации."]
+    issues = []
+    for index, (before, after) in enumerate(zip(source.slides, result.slides), 1):
+        previous, current = signature(before), signature(after)
+        if any(previous[key] != current[key] for key in previous.keys() & current.keys()):
+            issues.append(f"Слайд {index}. Проверьте шрифты и положение текста по шаблону.")
+    return issues
+
+
 def read_presentation(name: str) -> dict | None:
     """Структура презентации из сайдкара (None — если её нет)."""
     sidecar = sidecar_path(name)
@@ -139,7 +166,8 @@ def save_edited(name: str, title: str, subtitle: str, slides: list[dict],
 def agent_save_presentation(name: str, title: str, slides: list[dict],
                             subtitle: str = "", accent_color: str = "",
                             template: str = "", template_images: str | None = None,
-                            font_id: str = "") -> str:
+                            font_id: str = "", adapt: bool = False, old_brand: str = "",
+                            new_brand: str = "", logo: str = "") -> str:
     """Сборка по структуре от модели. Строка-ответ для модели (как в MCP-инструменте).
     Если template не передан — применяется выбранный пользователем (или свежий)."""
     if template == "__auto__":
@@ -147,6 +175,14 @@ def agent_save_presentation(name: str, title: str, slides: list[dict],
     elif not template and not sidecar_path(name).exists():
         template = preferred_template()
     theme = {"accent": accent_color.lstrip("#")} if accent_color else {}
+    if adapt:
+        from core.templates import read_template
+        if not template.lower().endswith(".pptx"):
+            return "Для адаптации нужен исходный PPTX."
+        count = read_template(template, count=1)["total"]
+        if [slide.get("source_slide") for slide in slides] != list(range(1, count + 1)):
+            return f"Сохрани исходные слайды с source_slide от 1 до {count} по порядку."
+        theme.update(logo=logo, old_brand=old_brand, new_brand=new_brand)
     if font_id:
         theme["font_id"] = font_id
     issues = save_edited(name, title, subtitle, slides, theme, template, template_images)

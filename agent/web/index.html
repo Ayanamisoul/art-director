@@ -42,9 +42,12 @@
   <aside>
     <h2>Библиотека</h2>
     <button class="new-chat" onclick="location.href='/workspace'">Новый чат</button>
-    <div class="hint">Файлы этой библиотеки хранятся в вашем браузере.</div>
+    <div class="hint">Материалы доступны в этой вкладке в течение часа.</div>
+    <button class="upload-btn" id="clear-workspace">Очистить все материалы</button>
     <button class="upload-btn" onclick="document.getElementById('up-img').click()"> Загрузить изображение</button>
     <button class="upload-btn" onclick="document.getElementById('up-tpl').click()">Загрузить шаблон PPTX/PDF или пример лендинга (HTML)</button>
+    <button class="upload-btn" onclick="document.getElementById('up-company').click()">Добавить текст из DOCX, TXT, CSV или MD</button>
+    <input type="file" id="up-company" accept=".docx,.txt,.csv,.md" hidden>
     <input type="file" id="up-img" accept="image/*" multiple hidden>
     <input type="file" id="up-tpl" accept=".pptx,.pdf,.html" hidden>
     <h2>Чаты</h2>

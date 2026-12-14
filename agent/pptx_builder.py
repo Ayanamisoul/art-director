@@ -270,6 +270,65 @@ def theme_accent_from_template(template_path: Path) -> str | None:
         return None
 
 
+def _adapt_brand(prs, theme):
+    """Заменяем явно указанный бренд и распознанные логотипы внутри исходных рамок."""
+    old, new = theme.get("old_brand"), theme.get("new_brand")
+    if old and new and old.casefold() != new.casefold():
+        pattern = re.compile(re.escape(old), re.IGNORECASE)
+        for slide in prs.slides:
+            frames = [shape.text_frame for shape in template_text_shapes(slide.shapes)]
+            frames.extend(cell.text_frame for shape in slide.shapes if shape.has_table
+                          for row in shape.table.rows for cell in row.cells)
+            for frame in frames:
+                for paragraph in frame.paragraphs:
+                    if pattern.search(paragraph.text) and new.casefold() not in paragraph.text.casefold():
+                        _replace_paragraph_brand(paragraph, pattern, new)
+    logo = theme.get("logo")
+    if not logo:
+        return
+    if Path(logo).name != logo or not (ASSETS_DIR / logo).is_file():
+        raise ValueError("Загрузите новый логотип.")
+    from slide_layout import add_fitted_picture
+    candidates = []
+    occurrences = {}
+    for page, slide in enumerate(prs.slides):
+        for shape in slide.shapes:
+            if shape.shape_type != MSO_SHAPE_TYPE.PICTURE:
+                continue
+            named = re.search("логотип|logo", shape.name, re.IGNORECASE)
+            edge = shape.top < prs.slide_height * .2 or shape.top + shape.height > prs.slide_height * .8
+            small = shape.width <= prs.slide_width * .3 and shape.height <= prs.slide_height * .2
+            if named or (small and edge):
+                key = shape.image.sha1
+                occurrences.setdefault(key, set()).add(page)
+                candidates.append((slide, shape, named, key))
+    for slide, shape, named, key in candidates:
+        if not named and len(occurrences[key]) < 2:
+            continue
+        replacement = add_fitted_picture(slide, ASSETS_DIR / logo, shape.left, shape.top, shape.width, shape.height)
+        element = shape._element
+        element.addprevious(replacement._element)
+        rid = element.blip_rId
+        element.getparent().remove(element)
+        if not slide._element.xpath(f'.//a:blip[@r:embed="{rid}"]'):
+            slide.part.drop_rel(rid)
+
+
+def _replace_paragraph_brand(paragraph, pattern, new):
+    # Замена может пересекать границу начертаний.
+    runs = list(paragraph.runs)
+    text = "".join(run.text for run in runs)
+    for match in reversed(list(pattern.finditer(text))):
+        start = 0
+        for run in runs:
+            end = start + len(run.text)
+            if start < match.end() and end > match.start():
+                prefix = run.text[:max(0, match.start() - start)]
+                suffix = run.text[max(0, match.end() - start):]
+                run.text = prefix + (new if start <= match.start() else "") + suffix
+            start = end
+
+
 def build_presentation(path: Path, data: dict, theme: dict | None = None,
                        template: Path | None = None,
                        template_images: str = "auto") -> None:
@@ -283,6 +342,8 @@ def build_presentation(path: Path, data: dict, theme: dict | None = None,
     дизайн по умолчанию."""
     t = {**DEFAULT_THEME, **(theme or {})}
     def save(prs):
+        if t.get("old_brand") or t.get("logo"):
+            _adapt_brand(prs, t)
         if t.get("font_id"):
             from core.fonts import embed, font_path
             embed(prs, font_path(t["font_id"]))

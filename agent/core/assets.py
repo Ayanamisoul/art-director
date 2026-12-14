@@ -51,6 +51,8 @@ def save_slide_upload(filename: str, data: bytes) -> str:
 
 def accept_upload_bytes(name: str, data: bytes) -> tuple[str, bool]:
     """Сохранить картинку (инвариант имён без регистра). (имя, перезаписана?)"""
+    if Path(name).name != name or ":" in name or "\\" in name:
+        raise ValueError("Укажите только имя файла изображения.")
     if Path(name).suffix.lower() not in IMAGE_EXTS:
         raise ValueError(f"«{name}» — не изображение. Форматы: "
                          f"{', '.join(sorted(e.lstrip('.') for e in IMAGE_EXTS))}")

@@ -11,9 +11,8 @@ from pyodide.ffi import to_js
 
 import main
 import workspace
-from core import admin, landing_design, landing_examples, sessions
-from core.temporary import WORKSPACE
-from judge import interpret_verdict, judge_messages
+from core import admin, landing_design, landing_examples
+from judge import interpret_verdict, judge_messages, unavailable
 from mcp_servers import artifacts as tools
 from routers import landing_examples as examples_router
 from tool_names import BROWSER_TOOLS
@@ -38,16 +37,16 @@ async def host(path, payload=None):
     return data
 
 
-async def complete_turn(backend, messages, tools):
+async def complete_turn(backend, messages, tools, purpose="chat"):
     return await host('/api/client/model', {
-        'messages': messages, 'tools': tools, 'output_format': format_context.get()})
+        'messages': messages, 'tools': tools, 'purpose': purpose, 'output_format': format_context.get()})
 
 
 async def check_semantics(backend, message, artifact):
     try:
-        result = await complete_turn(backend, judge_messages(message, artifact), [])
-    except Exception as exc:
-        return {'ok': True, 'issues': [], 'raw': f'судья недоступен: {exc}'}
+        result = await complete_turn(backend, judge_messages(message, artifact), [], purpose='judge')
+    except Exception:
+        return unavailable()
     return interpret_verdict(result.get('content'))
 
 
@@ -64,7 +63,7 @@ async def accept_example(name, data):
         system, payload = next(design)
         while True:
             reply = await complete_turn(None, [{'role': 'system', 'content': system},
-                                               {'role': 'user', 'content': payload}], [])
+                                               {'role': 'user', 'content': payload}], [], purpose='design')
             system, payload = design.send(reply.get('content'))
     except StopIteration as result:
         return landing_examples.save_profile(path, cleaned, replaced, css=result.value)
@@ -155,19 +154,3 @@ async def request(method, path, query, header_json, content):
 
     await workspace.app(scope, receive, send)
     return to_js([status, response_headers, bytes(output)])
-
-
-SESSION_FILE = WORKSPACE / '.sessions.json'
-
-
-def restore_sessions():
-    try:
-        sessions.sessions.update(json.loads(SESSION_FILE.read_text(encoding='utf-8')))
-    except (OSError, ValueError):
-        pass
-    sessions.expire()
-
-
-def store_sessions():
-    sessions.expire()
-    SESSION_FILE.write_text(json.dumps(sessions.sessions, ensure_ascii=False), encoding='utf-8')

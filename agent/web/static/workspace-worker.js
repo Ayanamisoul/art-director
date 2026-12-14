@@ -2,8 +2,20 @@
 const runtime = '/runtime/python/';
 let ready;
 let queue = Promise.resolve();
+let progress;
+let expiresAt;
+
+function expire() {
+  progress?.('expired');
+  self.close();
+}
 
 async function callHost(path, payload) {
+  if (path === '/api/client/model') {
+    const purpose = JSON.parse(payload).purpose;
+    progress?.(purpose === 'judge' ? 'Проверяем содержание…' :
+      purpose === 'design' ? 'Анализируем оформление…' : 'Готовим материал…');
+  }
   const response = await fetch(path, payload == null ? {cache: 'no-store'} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: payload,
   });
@@ -11,10 +23,6 @@ async function callHost(path, payload) {
   return JSON.stringify([response.status, body]);
 }
 self.callHost = callHost;
-
-function sync(fs, populate) {
-  return new Promise((resolve, reject) => fs.syncfs(populate, error => error ? reject(error) : resolve()));
-}
 
 async function initialize() {
   const [manifest, source] = await Promise.all([
@@ -26,8 +34,6 @@ async function initialize() {
   const python = await loadPyodide({indexURL: runtime});
   const fs = python.FS;
   fs.mkdir('/materials');
-  fs.mount(fs.filesystems.IDBFS, {}, '/materials');
-  await sync(fs, true);
   await python.loadPackage(packages.map(name => name.endsWith('.whl')
     ? new URL(runtime + name, location.origin).href : name));
   python.unpackArchive(await source.arrayBuffer(), 'zip', {extractDir: '/workspace'});
@@ -35,7 +41,6 @@ async function initialize() {
 import sys
 sys.path.insert(0, '/workspace')
 import browser
-browser.restore_sessions()
 browser.request
 `);
   return {python, request};
@@ -44,15 +49,22 @@ browser.request
 self.onconnect = event => {
   const port = event.ports[0];
   port.onmessage = ({data}) => {
+    if (data.clear || Date.now() >= expiresAt) {
+      expire();
+      return;
+    }
+    if (!expiresAt) {
+      expiresAt = Math.min(data.expiresAt, Date.now() + 3600000);
+      setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    }
     queue = queue.then(async () => {
       try {
+        progress = stage => port.postMessage({id: data.id, stage});
+        if (!ready) progress('Запускаем обработку документов…');
         ready ??= initialize().catch(error => { ready = null; throw error; });
         const {python, request} = await ready;
+        if (Date.now() >= expiresAt) return expire();
         const [status, headers, bytes] = await request(data.method, data.path, data.query, data.headers, new Uint8Array(data.body));
-        if (data.method !== 'GET' && data.method !== 'HEAD') {
-          python.runPython('browser.store_sessions()');
-          await sync(python.FS, false);
-        }
         port.postMessage({id: data.id, status, headers, bytes}, [bytes.buffer]);
       } catch (error) {
         port.postMessage({id: data.id, error: 'Ошибка локальной обработки. ' + (error.message || error)});

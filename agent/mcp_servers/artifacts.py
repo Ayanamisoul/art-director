@@ -53,7 +53,8 @@ def html_to_pdf(name: str) -> str:
 
 def save_presentation(name: str, title: str, slides: list[dict], subtitle: str = "",
                       accent_color: str = "", template_images: str | None = None,
-                      template: str = "", font_id: str = "") -> str:
+                      template: str = "", font_id: str = "", adapt: bool = False,
+                      old_brand: str = "", new_brand: str = "", logo: str = "") -> str:
     """Собрать и сохранить презентацию .pptx (открывается и редактируется в PowerPoint).
     name — короткое имя файла; title/subtitle — заголовок презентации;
     slides — список слайдов, каждый: {"kind": "title|text|section|closing",
@@ -86,7 +87,8 @@ def save_presentation(name: str, title: str, slides: list[dict], subtitle: str =
     исправь их и вызови инструмент снова."""
     return decks.agent_save_presentation(name, title, slides, subtitle,
                                          accent_color, template=template, template_images=template_images,
-                                         font_id=font_id)
+                                         font_id=font_id, adapt=adapt, old_brand=old_brand,
+                                         new_brand=new_brand, logo=logo)
 
 
 def get_presentation(name: str) -> str:

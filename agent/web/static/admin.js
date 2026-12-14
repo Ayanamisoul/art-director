@@ -15,15 +15,19 @@ function refreshChoices() {
       label.append(check, ' ' + name); list.append(label);
     }
   }
+  const enabled = rows('models').filter(m => m.enabled && m.name).map(m => m.name);
+  const datalist = el('modelNames');
+  datalist.replaceChildren(...enabled.map(n => new Option(n, n)));
 }
-function field(parent, title, key, type, value, options) {
+function field(parent, title, key, type, value, options, placeholder) {
   const label = document.createElement('label');
   label.textContent = title;
   const control = document.createElement(type === 'textarea' || type === 'select' ? type : 'input');
   if (control.tagName === 'INPUT') control.type = type;
   if (options) for (const [k, v] of Object.entries(options)) control.add(new Option(v,k));
   if (type === 'checkbox') control.checked = value;
-  else { control.value = value || ''; control.required = true; }
+  else { control.value = value || ''; if (type !== 'password') control.required = true; }
+  if (placeholder) control.placeholder = placeholder;
   control.dataset.key = key;
   label.append(control);
   parent.append(label);
@@ -44,6 +48,17 @@ function row(group, data = {enabled:true, route:'all'}) {
     list.dataset.initial = JSON.stringify(data.tools || []);
     restrict.onchange = () => { list.hidden = !restrict.checked; };
     card.append(mode,list);
+  } else if (group === 'models') {
+    field(card,'Адрес сервиса (OpenAI-совместимый)','base_url','url',data.base_url);
+    field(card,'Идентификатор модели','model','text',data.model);
+    field(card,'Ключ API','api_key','password','',null,
+      data.api_key ? 'задан: ' + data.api_key + ' — введите новый, чтобы заменить'
+                   : 'не задан (локальной модели не нужен)');
+    const nameInput = card.querySelector('[data-key=name]');
+    nameInput.addEventListener('change', () => {  // новая карточка сразу становится кандидатом в модель чата
+      const name = nameInput.value.trim();
+      if (name && !el('chatModel').value.trim()) el('chatModel').value = name;
+    });
   } else {
     field(card,'Описание для агента','description','text',data.description);
     field(card,'Адрес сервиса','url','url',data.url);
@@ -53,7 +68,7 @@ function row(group, data = {enabled:true, route:'all'}) {
   remove.type = 'button'; remove.className = 'secondary'; remove.textContent = 'Удалить';
   remove.onclick = () => { card.remove(); refreshChoices(); };
   card.append(remove); el(group).append(card);
-  if (group === 'skills') refreshChoices();
+  if (group === 'skills' || group === 'models') refreshChoices();
 }
 function rows(id) {
   return [...el(id).children].map(card => {
@@ -71,22 +86,41 @@ async function load() {
   settings = data.settings;
   for (const key of ['prompt','judge']) el(key).value = settings[key];
   builtins = data.tools;
-  for (const key of ['connections','skills']) settings[key].forEach(r => row(key,r));
+  for (const key of ['connections','skills','models']) settings[key].forEach(r => row(key,r));
   data.tools.forEach(name => field(el('tools'),name+' ',name,'checkbox',!settings.disabled.includes(name)));
+  el('chatModel').value = settings.chat_model || '';
+  el('judgeModel').value = settings.judge_model || '';
+  refreshChoices();
   document.querySelector('fieldset').disabled = false;
 }
 el('addSkill').onclick = () => row('skills');
+el('addModel').onclick = () => row('models');
+el('models').addEventListener('change', refreshChoices);
 el('connections').addEventListener('change',refreshChoices);
 el('addConnection').onclick = () => row('connections');
 el('settings').onsubmit = async event => {
   event.preventDefault();
+  const pool = rows('models');
   const payload = {...settings,prompt:el('prompt').value,judge:el('judge').value,skills:rows('skills'),
+    models:pool,chat_model:el('chatModel').value,judge_model:el('judgeModel').value,
     connections:rows('connections'),disabled:[...el('tools').querySelectorAll('input:not(:checked)')].map(c=>c.dataset.key)};
   try {
     const res = await fetch('/api/admin',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const result = await res.json();
-    if (!res.ok) throw Error(typeof result.detail === 'string' ? result.detail : 'Проверьте названия, адреса и обязательные поля.');
-    settings = result; el('status').textContent = 'Сохранено. Настройки действуют со следующего запроса.';
+    if (!res.ok) {
+      const detail = typeof result.detail === 'string' ? result.detail :
+        Array.isArray(result.detail) ? result.detail.map(e => (e.msg || '').replace(/^Value error,\s*/, '')).join('; ') :
+        'Проверьте названия, адреса и обязательные поля.';
+      throw Error(detail);
+    }
+    settings = result;
+    for (const [index, control] of [...el('models').querySelectorAll('[data-key=api_key]')].entries()) {
+      control.value = '';
+      control.placeholder = result.models[index].api_key || 'Без ключа';
+    }
+    el('status').textContent = pool.length && !pool.some(model => model.enabled)
+      ? 'Сохранено. Все модели отключены, генерация приостановлена.'
+      : 'Сохранено. Настройки действуют со следующего запроса.';
   } catch (e) { el('status').textContent = e.message; }
 };
 load().catch(e => el('status').textContent=e.message);

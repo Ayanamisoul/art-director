@@ -98,6 +98,28 @@ class PresentationFormTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(response.json()["validation"]["ok"])
 
+    def test_saved_deck_survives_failure_of_final_model_reply(self):
+        self.enterContext(patch.object(decks, "DATA_DIR", assets.ASSETS_DIR))
+        self.enterContext(patch.object(decks, "render_pptx_previews"))
+
+        async def reply(backend, messages, toolbox, *, selections, **kwargs):
+            name = selections["save_presentation"]["name"]
+            slides = [{"kind": "title", "title": "Память"},
+                      {"kind": "text", "title": "Данные", "bullets": ["Байты"]},
+                      {"kind": "closing", "title": "Итоги"}]
+            result = decks.agent_save_presentation(name, "Память", slides, template="__none__")
+            messages.extend([{"role": "assistant", "tool_calls": [
+                {"id": "1", "function": {"name": "save_presentation"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": result}])
+            raise ConnectionResetError()
+
+        with patch.object(web, "agent_reply", reply), patch.object(
+                web, "check_semantics", return_value={"ok": True, "issues": []}) as judge:
+            response = self.client.post("/api/create-presentation", data={"brief": "Память"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["slides"], 3)
+        judge.assert_awaited_once()
+
     def test_invalid_template_stops_before_model_call(self):
         with patch.object(web, "agent_reply", new_callable=AsyncMock) as generate:
             response = self.client.post("/api/create-presentation", data={"brief": "Тема"},
@@ -131,3 +153,40 @@ class PresentationFormTests(unittest.TestCase):
         self.assertNotEqual(chosen[0][1], chosen[1][1])
         for (filename, _), title in zip(chosen, ("Первый", "Второй")):
             self.assertEqual(Presentation(templates.template_path(filename)).core_properties.title, title)
+
+    def test_company_text_uses_word_paragraphs_and_rejects_bad_document(self):
+        from zipfile import ZipFile
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("word/document.xml", "<document><p><t>Бета</t></p><p><t>12 курсов</t></p></document>")
+        self.assertEqual(web.company_text("Company.docx", buf.getvalue()), "Бета\n12 курсов")
+        with self.assertRaises(ValueError):
+            web.company_text("bad.docx", b"invalid")
+
+    def test_judge_gets_long_tail_and_distinguishes_unavailable(self):
+        from judge import interpret_verdict, sections
+        source = "Первая часть " * 1200 + "\nИтог 735"
+        parts = sections(source)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual("".join(part.split("\n", 1)[1] for part in parts), source)
+        for raw in ("", None, '{"ok": "false"}', '{"ok": false}'):
+            self.assertIsNone(interpret_verdict(raw)["ok"])
+        self.assertFalse(interpret_verdict('{"ok": false, "issues": ["Исправить"]}')["ok"])
+
+    def test_pdf_text_layer_is_searchable_in_russian(self):
+        import json
+        import fitz
+        with fitz.open() as pdf:
+            pdf.new_page()
+            payload = pdf.tobytes()
+        layout = [[["Курс программирования", .05, .2, .5, .08]]]
+        response = self.client.post("/api/searchable-pdf", files={"file": ("sample.pdf", payload)},
+                                    data={"layout": json.dumps(layout)})
+        with fitz.open(stream=response.content, filetype="pdf") as result:
+            self.assertTrue(result[0].search_for("программирования"))
+
+    def test_missing_session_cannot_create_a_new_chat_silently(self):
+        with patch.object(web, "agent_reply", new_callable=AsyncMock) as reply:
+            response = self.client.post("/api/chat", json={"session_id": "expired", "message": "test"})
+            self.assertEqual(response.status_code, 404)
+            reply.assert_not_awaited()

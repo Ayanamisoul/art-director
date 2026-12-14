@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO / "agent"))
 from core.temporary import ENV, WORKSPACE
 HTML = """<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
 <style>body{font-family:Arial;background:#3b2f1a;color:#fff;text-align:center;padding:80px}</style>
-</head><body><h1>Тест MCP</h1><p>Если ты видишь это в PDF — конвейер работает.</p></body></html>"""
+</head><body><h1>Тест MCP</h1><p>Если ты видишь это в PDF — конвейер работает.</p><footer>Контакты: test@example.org</footer></body></html>"""
 EXAMPLE = """<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><style>
 body { background: #f0f7ff; color: #102a43; font-family: Verdana, sans-serif; }
 .btn { background: #2563eb; color: #ffffff; border-radius: 8px; }
@@ -59,9 +59,14 @@ async def main() -> None:
                 "profile": "mcp_smoke_example.html"})
             print("save_landing ->", r4.content[0].text)
 
+    for result in (r1, r4):
+        if not result.content[0].text.startswith("Сохранено и прошло проверку:"):
+            raise AssertionError(result.content[0].text)
     pdf = WORKSPACE / "artifacts" / "mcp-test.pdf"
     print("PDF на диске:", pdf.exists(), pdf.stat().st_size if pdf.exists() else 0, "байт")
     landing = WORKSPACE / "artifacts" / "mcp-test-landing.html"
+    if not pdf.read_bytes().startswith(b"%PDF-") or "Лендинг по примеру" not in landing.read_text(encoding="utf-8"):
+        raise AssertionError("Не удалось проверить результаты MCP")
     print("Лендинг на диске:", landing.exists(), landing.stat().st_size if landing.exists() else 0, "байт")
 
 

@@ -60,6 +60,20 @@ class TemplatePresentationTests(unittest.TestCase):
             self.assertEqual(slide.shapes[1].text, "Subtitle")
             self.assertEqual(slide.shapes[2].image.blob, self.picture.read_bytes())
 
+    def test_brand_changes_keep_layout_and_logo_slot(self):
+        new_logo = self.directory / "new.png"
+        Image.new("RGB", (36, 24), "green").save(new_logo)
+        slides = [{"source_slide": index, "template_fields": {}} for index in range(1, 4)]
+        theme = {"logo": new_logo.name, "old_brand": "Subtitle", "new_brand": "Бета"}
+        with patch("pptx_builder.ASSETS_DIR", self.directory):
+            build_presentation(self.output, {"title": "Deck", "slides": slides}, theme, template=self.template)
+        result = Presentation(self.output)
+        for slide in result.slides:
+            self.assertEqual(slide.shapes[1].text, "Бета")
+            self.assertEqual(slide.shapes[1].text_frame.paragraphs[0].runs[0].font.name, "Georgia")
+            self.assertEqual(slide.shapes[2].image.blob, new_logo.read_bytes())
+            self.assertEqual(slide.shapes[2].left, Inches(7))
+
     def test_freeform_preserves_subtitle_slot_and_nested_content(self):
         result = self.build([{"kind": "title", "title": "Intro", "subtitle": "Author"},
                              {"kind": "content", "title": "Facts", "bullets": [

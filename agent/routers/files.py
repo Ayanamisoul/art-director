@@ -1,5 +1,9 @@
 """Роутер файлов и презентаций: список, чтение, правки, экспорт в PDF."""
+import json
 import subprocess
+
+import fitz
+from fastapi import Form, Response, UploadFile
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -22,7 +26,14 @@ class PresentationSave(BaseModel):
 
 @router.get("/api/files")
 async def api_list_files():
-    return {"files": list_files()}
+    files = list_files()
+    titles = {}
+    for filename in files:
+        if filename.endswith(".pptx"):
+            title = (decks.read_presentation(filename) or {}).get("title")
+            if title:
+                titles[filename] = title + ".pptx"
+    return {"files": files, "titles": titles}
 
 
 @router.get("/api/presentation/{name}/previews")
@@ -60,6 +71,27 @@ async def save_presentation(name: str, data: PresentationSave):
         return {"ok": False, "issues": issues}
     return {"ok": True, "file": f"/files/{decks._safe_name(name)}.pptx",
             "slides": decks.read_presentation(name)["slides"]}
+
+
+@router.post("/api/searchable-pdf")
+async def searchable_pdf(file: UploadFile, layout: str = Form(...)):
+    """Временный PDF и геометрия строк остаются в WebAssembly."""
+    pages = json.loads(layout)
+    with fitz.open(stream=await file.read(), filetype="pdf") as doc:
+        if len(pages) != len(doc):
+            raise HTTPException(400, "Число страниц PDF изменилось.")
+        font = fitz.Font("helv")
+        for page, lines in zip(doc, pages):
+            writer = fitz.TextWriter(page.rect)
+            for text, x, baseline, width, height in lines:
+                length = font.text_length(text, fontsize=1)
+                if length <= 0 or width <= 0:
+                    continue
+                size = min(height * page.rect.height, width * page.rect.width / length)
+                writer.append((x * page.rect.width, baseline * page.rect.height), text, font=font, fontsize=size)
+            if writer.text_rect:
+                writer.write_text(page, render_mode=3)
+        return Response(doc.tobytes(garbage=3, deflate=True), media_type="application/pdf")
 
 
 @router.post("/api/presentation/{name}/pdf")

@@ -53,12 +53,18 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
         for call in message["tool_calls"]:
             name = call["function"]["name"]
             try:
-                args = json.loads(call["function"]["arguments"] or "{}")
+                raw = call["function"].get("arguments", "{}")
+                args = json.loads(raw) if isinstance(raw, str) else raw
             except json.JSONDecodeError:
-                args = {}
+                args = None
+            if not isinstance(args, dict):
+                call["function"]["arguments"] = "{}"
+                messages.append({"role": "tool", "tool_call_id": call["id"],
+                                 "content": "Повтори вызов. Аргументы должны быть объектом JSON."})
+                continue
             if selections and name in selections:
                 args.update(selections[name])
-                call["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
+            call["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
             if log is not None:
                 log.append(name)
             try:

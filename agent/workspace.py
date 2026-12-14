@@ -1,6 +1,10 @@
 """Локальные операции веб-интерфейса, исполняемые внутри браузера."""
 import asyncio
 import hashlib
+import json
+from io import BytesIO
+from xml.etree import ElementTree
+from zipfile import ZipFile, BadZipFile
 import logging
 import sys
 from contextlib import asynccontextmanager
@@ -27,7 +31,7 @@ from core.artifacts import DATA_DIR, saved_results
 from core.landings import PROFILES
 from core.assets import ASSETS_DIR
 from core.previews import PREVIEW_DIR
-from judge import semantic_check
+from judge import semantic_check, sections
 from mcp_client import MCPToolbox
 from core import admin
 from routers import assets as assets_router
@@ -125,8 +129,44 @@ async def upload_font(file: UploadFile):
     return {"id": key, "family": family}
 
 
+def company_text(filename, data):
+    if len(data) > 4 * 1024 * 1024:
+        raise ValueError("Размер документа с данными компании ограничен 4 МБ.")
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".docx":
+        try:
+            with ZipFile(BytesIO(data)) as archive:
+                if archive.getinfo("word/document.xml").file_size > 8 * 1024 * 1024:
+                    raise ValueError("Слишком большой документ Word.")
+                root = ElementTree.fromstring(archive.read("word/document.xml"))
+            text = "\n".join("".join(node.text or "" for node in p.findall(".//{*}t"))
+                             for p in root.findall(".//{*}p"))
+        except (BadZipFile, KeyError, ElementTree.ParseError, RuntimeError) as exc:
+            raise ValueError("Не удалось прочитать документ Word.") from exc
+    elif suffix in {".txt", ".csv", ".md"}:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("cp1251", errors="replace")
+    else:
+        raise ValueError("Поддерживаются DOCX, TXT, CSV и Markdown.")
+    if not text.strip() or len(text) > 60000:
+        raise ValueError("Документ должен содержать от 1 до 60 000 символов текста.")
+    return text.strip()
+
+
+@app.post("/api/company-text")
+async def extract_company(file: UploadFile):
+    try:
+        return {"text": company_text(file.filename or "", await file.read())}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.post("/api/create-presentation")
 async def create_presentation(brief: str = Form(...), template: UploadFile | None = File(None),
+                              adapt: bool = Form(False), logo: UploadFile | None = File(None),
+                              old_brand: str = Form(""), new_brand: str = Form(""),
                               image_names: list[str] | None = Form(None), font_id: str = Form("")):
     brief = brief.strip()
     if not brief:
@@ -150,7 +190,37 @@ async def create_presentation(brief: str = Form(...), template: UploadFile | Non
             fonts.font_path(font_id)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+    user_brief = brief
+    adaptation = {}
+    if adapt:
+        if not chosen.lower().endswith(".pptx"):
+            raise HTTPException(400, "Для адаптации выберите готовую презентацию PPTX.")
+        outline = core_templates.read_template(chosen, count=20)
+        slides = outline["slides"]
+        for start in range(21, outline["total"] + 1, 20):
+            slides.extend(core_templates.read_template(chosen, start, 20)["slides"])
+        fields = json.dumps(slides, ensure_ascii=False)
+        if len(fields) > 120000:
+            raise HTTPException(400, "Разделите большую презентацию на несколько частей.")
+        old_brand, new_brand = old_brand.strip(), new_brand.strip()
+        if bool(old_brand) != bool(new_brand):
+            raise HTTPException(400, "Для замены названия укажите обе компании.")
+        adaptation = {"adapt": True, "old_brand": old_brand, "new_brand": new_brand}
+        if logo and logo.filename:
+            from core.assets import save_slide_upload
+            try:
+                adaptation["logo"] = save_slide_upload(logo.filename, await logo.read())
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        brief += (f"\nАдаптируй все {len(slides)} исходных слайдов по порядку. Сохрани структуру и стиль. "
+                  "Для каждого верни source_slide и template_fields с заменами по ID. "
+                  "Для остальных полей достаточно пустого объекта. Исходные данные слайдов:\n" + fields)
+        if old_brand:
+            brief += f"\nЗамени название «{old_brand}» на «{new_brand}»."
     state = core_sessions.ensure(None)
+    state["display_brief"] = user_brief
+    state["adaptation"] = adaptation
+    state["adapt_template"] = chosen if adapt else ""
     if font_id:
         state["font_id"] = font_id
     if attached:
@@ -220,6 +290,8 @@ def _system_prompt(state: dict, *, form_images: bool = False) -> str:
 
 @app.post("/api/chat")
 async def chat_endpoint(req: ChatRequest):
+    if req.session_id and not core_sessions.get(req.session_id):
+        raise HTTPException(404, "Чат недоступен. Начните новый чат.")
     state = core_sessions.ensure(req.session_id)
     session_id = state["id"]
     if session_id in _active_chats:
@@ -258,7 +330,9 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
 
     # системный промпт пересобираем каждый ход: актуальные файлы + фокус сессии
     system = _system_prompt(state, form_images=bool(create_name))
-    if create_name:
+    if create_name and state.get("adaptation"):
+        system += f"\nСохрани адаптацию сейчас под именем {create_name}. Используй все исходные слайды и их ID."
+    elif create_name:
         system += (f"\nСоздай готовую презентацию сейчас и сохрани её под именем {create_name}. "
                    "По короткой теме самостоятельно составь план, подбери понятные примеры и вывод. "
                    "Если аудитория и объём не указаны, ориентируйся на широкую аудиторию и 6–10 слайдов. "
@@ -267,6 +341,7 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         state["messages"][0]["content"] = system
     else:
         state["messages"].insert(0, {"role": "system", "content": system})
+    state.setdefault("user_turns", []).append(len(state["messages"]))
     state["messages"].append({"role": "user", "content": req.message})
 
     tool_log: list[str] = []
@@ -287,6 +362,8 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
                        if name.casefold() in req.message.casefold()), "")
     selections = {"save_presentation": {"template": chosen or "__auto__"},
                   "save_landing": {"profile": profile or ""}}
+    if state.get("adaptation") and chosen == state.get("adapt_template"):
+        selections["save_presentation"].update(state["adaptation"])
     if create_name:
         selections["save_presentation"]["name"] = create_name
         selections["get_presentation"] = {"name": create_name}
@@ -309,26 +386,49 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
                 "Файл ещё не сохранён. Исправь замечания сборщика и вызови save_presentation с готовыми слайдами."})
             answer = await reply()
     except Exception as exc:
-        del state["messages"][start:]
-        core_sessions.save(state)
-        return {"session_id": state["id"], "error": str(exc), "tools": tool_log}
+        # Ответ модели после успешного сохранения может оборваться. В этом
+        # случае оставляем файл доступным и всё равно запускаем проверку.
+        if (state["messages"][-1].get("role") != "tool"
+                or not any(saved_results(state["messages"][start:]).values())):
+            del state["messages"][start:]
+            state["user_turns"].pop()
+            core_sessions.save(state)
+            return {"session_id": state["id"], "error": str(exc), "tools": tool_log}
+        answer = "Файл готов. Модель не прислала итоговое сообщение."
+        state["messages"].append({"role": "assistant", "content": answer})
 
     # --- семантическая валидация: судья сверяет результат с запросом ---
-    validation = {"ok": True, "issues": []}
+    validation = {"ok": None, "issues": [], "status": "skipped"}
     async def check_saved(artifact):
-        verdict = await check_semantics(backend, req.message, artifact)
+        issues = []
+        complete = True
+        for part in sections(artifact):
+            check = await check_semantics(backend, req.message, part)
+            complete = complete and check["ok"] is not None
+            issues.extend(check["issues"])
+        verdict = {"issues": list(dict.fromkeys(issues)), "ok": True if complete else None}
+        if create_name and state.get("adaptation"):
+            verdict["issues"].extend(decks.adaptation_issues(create_name, chosen))
+        old_name = state.get("adaptation", {}).get("old_brand")
+        new_name = state.get("adaptation", {}).get("new_brand", "")
+        visible = artifact.partition("\n")[2].casefold().replace(new_name.casefold(), "")
+        if old_name and chosen == state.get("adapt_template") and old_name.casefold() in visible:
+            verdict["issues"].append("В презентации осталось старое название «" + old_name + "».")
+
         if create_name and state.get("attached_images"):
             used = decks.picture_names(create_name)
             for filename in state["attached_images"]:
                 if filename not in used:
                     verdict["issues"].append("Добавьте на слайд изображение " + filename)
-                    verdict["ok"] = False
+        if verdict["issues"]:
+            verdict["ok"] = False
+        verdict["status"] = "unavailable" if not complete else ("passed" if verdict["ok"] else "issues")
         return verdict
 
     artifact = _last_artifact_summary(saved_results(state["messages"][start:]))
     if artifact:
         validation = await check_saved(artifact)
-        if not validation["ok"]:
+        if validation["ok"] is False:
             feedback = ("Проверка качества нашла несоответствия запросу:\n- "
                         + "\n- ".join(validation["issues"])
                         + "\nИсправь: пересоздай результат инструментами с учётом замечаний.")
@@ -347,6 +447,14 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         state["presentation"] = saved["presentation"]
     if saved["html"]:
         state["landing"] = saved["html"]
+    if saved["presentation"] and state.get("adaptation", {}).get("logo") and chosen == state.get("adapt_template"):
+        if state["adaptation"]["logo"] not in decks.picture_names(saved["presentation"]):
+            validation["issues"].append("Не найдено место для логотипа. Назовите рисунок Logo в исходном PPTX.")
+            validation["ok"] = False
+            if validation["status"] == "passed":
+                validation["status"] = "issues"
+    if saved["presentation"] or saved["html"]:
+        state["validation"] = validation
     core_sessions.save(state)
 
     return {"session_id": state["id"], "answer": answer, "tools": tool_log,
@@ -373,12 +481,12 @@ def _last_artifact_summary(saved: dict) -> str | None:
             for shape in slide.shapes:
                 if shape.has_table:
                     text.extend(" | ".join(cell.text for cell in row.cells) for row in shape.table.rows)
-            lines.append(f"{i}. " + " ".join(text)[:450])
-        return "\n".join(lines)[:5000]
+            lines.append(f"{i}. " + " ".join(text))
+        return "\n".join(lines)
     if saved["html"]:
         name = saved["html"]
         brief = read_landing(name) or {}
         html = (DATA_DIR / f"{name}.html").read_text(encoding="utf-8")
         return (f"Файл {name}.html сохранён, стиль {brief.get('profile', '')}. "
-                + " ".join(_visible_text(html).split())[:3500])
+                + " ".join(_visible_text(html).split()))
     return None

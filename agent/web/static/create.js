@@ -57,6 +57,16 @@ async function loadPreview(deck) {
     const info = await workspace.previews(deck.name);
     if (activeDeck !== deck) return;
     if (!info.ready || !info.count) throw new Error();
+    document.querySelector('#issues .layout-warning')?.remove();
+    if (info.warning) {
+      const issues = document.getElementById('issues');
+      const warning = document.createElement('li');
+      warning.className = 'layout-warning';
+      warning.textContent = info.warning;
+      issues.append(warning);
+      issues.hidden = false;
+      report('Черновик готов. Проверьте замечания перед скачиванием.');
+    }
     deck.pages = info.count;
     deck.version = info.version;
     viewer.hidden = false;
@@ -84,11 +94,32 @@ function updateFile() {
   const file = template.files[0];
   document.querySelector('#filename').textContent = file ? file.name : 'Выберите или перетащите файл';
   remove.hidden = !file;
+  const canAdapt = file && /\.pptx$/i.test(file.name);
+  document.getElementById('adapt-options').hidden = !canAdapt;
+  if (!canAdapt) {
+    document.getElementById('adapt').checked = false;
+    document.getElementById('brand-fields').hidden = true;
+  }
   const invalid = file && !/\.(pptx|pdf)$/i.test(file.name);
   template.setCustomValidity(invalid ? 'Выберите файл PowerPoint (.pptx) или PDF.' : '');
   report(template.validationMessage, !!invalid);
 }
 
+const adapt = document.getElementById('adapt');
+adapt.onchange = () => { document.getElementById('brand-fields').hidden = !adapt.checked; };
+document.getElementById('pdf').onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = 'Готовим PDF…';
+  try {
+    await workspace.savePdf('presentation', activeDeck.name);
+  } catch (error) {
+    report(error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Скачать PDF';
+  }
+};
 template.addEventListener('change', updateFile);
 drop.addEventListener('dragover', () => drop.classList.add('over'));
 for (const event of ['drop', 'dragleave']) drop.addEventListener(event, () => drop.classList.remove('over'));
@@ -184,6 +215,7 @@ form.addEventListener('submit', async event => {
   }
   const data = new FormData(form);
   if (!template.files.length) data.delete('template');
+  if (!adapt.checked || !document.getElementById('logo').files.length) data.delete('logo');
   fields.disabled = true;
   form.setAttribute('aria-busy', 'true');
   useSample.disabled = true;
@@ -203,7 +235,12 @@ form.addEventListener('submit', async event => {
         + 'Используй эти точные имена файлов в поле image:\n' + names.join('\n'));
       report('Готовим слайды с вашими изображениями…');
     }
-    const response = await workspace.fetch(form.action, {method: 'POST', body: data});
+    const company = document.getElementById('company').files[0];
+    if (company) {
+      report('Читаем данные компании…');
+      data.set('brief', data.get('brief') + '\n\nДанные компании:\n' + await workspace.companyText(company));
+    }
+    const response = await workspace.fetch(form.action, {method: 'POST', body: data}, report);
     const answer = await response.json().catch(() => ({}));
     if (!response.ok || !answer.file) throw new Error(typeof answer.detail === 'string' ? answer.detail : 'Не удалось собрать презентацию.');
     const download = document.querySelector('#download');
@@ -213,7 +250,7 @@ form.addEventListener('submit', async event => {
     document.querySelector('#result-title').textContent = answer.title;
     document.querySelector('#count').textContent = 'Слайдов: ' + answer.slides;
     document.querySelector('#edit').href = '/editor/' + encodeURIComponent(answer.name);
-    document.querySelector('#chat').href = '/?session=' + encodeURIComponent(answer.session_id);
+    document.querySelector('#chat').href = '/workspace#' + encodeURIComponent(answer.session_id);
     const issues = document.querySelector('#issues');
     issues.replaceChildren();
     for (const issue of answer.validation?.issues || []) {
@@ -223,7 +260,7 @@ form.addEventListener('submit', async event => {
     }
     issues.hidden = !issues.childElementCount;
     report(!issues.hidden ? 'Черновик готов. Проверьте замечания перед скачиванием.' :
-      answer.validation?.raw ? 'Файл готов. Автоматическая проверка содержания недоступна.' : 'Презентация готова.');
+      answer.validation?.status === 'unavailable' ? 'Файл готов. Автоматическая проверка содержания недоступна.' : 'Презентация готова.');
     result.hidden = false;
     document.querySelector('#sample').hidden = true;
     activeDeck = {name: answer.name, pages: 0, index: 1, version: ''};

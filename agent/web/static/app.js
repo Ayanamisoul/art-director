@@ -12,10 +12,33 @@ input.addEventListener('keydown', event => {
   }
 });
 
+function formatReply(container, text) {
+  const plain = text.replace(/presentation_[a-f0-9]{32}(?:\.pptx)?/gi, 'презентация')
+    .replace(/^#{1,6}\s+(.+)$/gm, '**$1**').replace(/^(\s*)[-*] /gm, '$1• ')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,]|$)/g, '$1$2');
+  for (const token of plain.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)) {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      const strong = document.createElement('strong');
+      strong.textContent = token.slice(2, -2);
+      container.append(strong);
+    } else if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      const code = document.createElement('code');
+      code.textContent = token.slice(1, -1);
+      container.append(code);
+    } else container.append(token);
+  }
+}
+
 function addMsg(role, text, tools, validation, saved) {
   const div = document.createElement('div');
   div.className = 'msg ' + role;
-  div.textContent = text;
+  if (role === 'agent') formatReply(div, text || '');
+  else div.textContent = text;
+  if (validation?.status === 'unavailable') {
+    const status = document.createElement('p');
+    status.textContent = 'Автоматическая проверка содержания недоступна.';
+    div.append(status);
+  }
   if (validation && validation.issues && validation.issues.length) {
     const v = document.createElement('div');
     v.className = 'tools';
@@ -49,6 +72,7 @@ async function renderSlidesPreview(container, name) {
   // реальный дизайн шаблона, как в PowerPoint
   const pv = await workspace.previews(name).catch(() => ({ready: false}));
   if (pv.ready) {
+    if (pv.warning) wrap.append(pv.warning);
     for (let i = 1; i <= pv.count; i++) {
       const img = document.createElement('img');
       img.className = 'pv-shot';
@@ -131,10 +155,10 @@ async function refreshFiles() {
     a.href = '#';
     a.onclick = async event => {
       event.preventDefault();
-      try { workspace.download(await workspace.file('/files/' + encodeURIComponent(name)), name); }
+      try { workspace.download(await workspace.file('/files/' + encodeURIComponent(name)), data.titles?.[name] || name); }
       catch (err) { note(err.message, true); }
     };
-    a.textContent = name;
+    a.textContent = data.titles?.[name] || name;
     a.target = '_blank';
     filesEl.appendChild(a);
     if (name.endsWith('.pptx')) {
@@ -158,7 +182,7 @@ function setPresentation(name) {
   const bar = document.getElementById('focusbar');
   if (!name) { bar.className = ''; bar.innerHTML = ''; return; }
   bar.className = 'on';
-  bar.innerHTML = ' Правим презентацию: <b>' + esc(name) + '</b>' +
+  bar.innerHTML = 'Правим презентацию ' +
     '<a href="/editor/' + encodeURIComponent(name) + '">открыть в редакторе</a>';
   input.placeholder = 'Например: поменяй заголовок второго слайда на «…» или добавь слайд про цены';
 }
@@ -170,17 +194,19 @@ async function goChat(name) {
     body: JSON.stringify({name}),
   });
   const data = await r.json();
-  location.href = '/?session=' + encodeURIComponent(data.id);
+  if (!r.ok) return note(data.detail, true);
+  location.href = '/workspace#' + encodeURIComponent(data.id);
 }
 
-// --- восстановление чата по ссылке ?session=<id> (кнопка « чат» в панели) ---
-const restoreId = new URLSearchParams(location.search).get('session');
+// Поддерживаем старые ссылки на чат.
+const restoreId = location.hash.slice(1) || new URLSearchParams(location.search).get('session');
+window.addEventListener('hashchange', () => location.reload());
 
 
 async function restoreSession(id) {
   try {
     const r = await workspace.fetch('/api/session/' + encodeURIComponent(id));
-    if (!r.ok) return;
+    if (!r.ok) { note('Чат недоступен. Начните новый чат.', true); return; }
     const data = await r.json();
     sessionId = data.id;
     setPresentation(data.presentation);
@@ -195,7 +221,7 @@ async function restoreSession(id) {
     document.getElementById('no-template-photos').checked = data.chosen_template_images === 'remove';
     updateFormatControls();
     if (data.saved && (data.saved.presentation || data.saved.html)) {
-      addMsg('agent', 'Результат чата', null, null, data.saved);
+      addMsg('agent', 'Результат чата', null, data.validation, data.saved);
     }
   } catch (err) {
     console.error('не удалось восстановить сессию:', err);
@@ -222,19 +248,23 @@ form.addEventListener('submit', async (e) => {
         template_images: document.getElementById('no-template-photos').checked ? 'remove' : '',
         landing_profile: document.getElementById('landing-profile').value,
         output_format: document.getElementById('outformat').value}),
-    });
+    }, stage => { thinking.textContent = stage; });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'Ошибка сервера');
     sessionId = data.session_id;
-    if (sessionId) history.replaceState(null, '', '/?session=' + encodeURIComponent(sessionId));
+    if (sessionId) history.replaceState(null, '', '/workspace#' + encodeURIComponent(sessionId));
     if (data.presentation) setPresentation(data.presentation);
     thinking.remove();
     refreshChats();
-    if (data.error) addMsg('agent', 'Ошибка: ' + data.error, data.tools);
+    if (data.error) {
+      addMsg('agent', 'Ошибка: ' + data.error, data.tools);
+      if (!input.value) input.value = text;
+    }
     else addMsg('agent', data.answer, data.tools, data.validation, data.saved);
     refreshFiles();
   } catch (err) {
-    thinking.textContent = 'Ошибка соединения: ' + err;
+    thinking.textContent = err.message;
+    if (!input.value) input.value = text;
   }
   sendBtn.disabled = false;
   input.focus();
@@ -295,6 +325,7 @@ async function initializeSettings() {
 initializeSettings().catch(err => note('Не удалось загрузить настройки: ' + err.message, true));
 
 // ---------- загрузка файлов: кнопки, drag&drop, вставка из буфера ----------
+document.getElementById('up-company').addEventListener('change', e => uploadInput(e));
 document.getElementById('up-img').addEventListener('change', e => uploadInput(e));
 document.getElementById('up-tpl').addEventListener('change', e => uploadInput(e));
 
@@ -313,6 +344,13 @@ function kindOf(file) {
 }
 
 async function uploadOne(file) {
+  if (/\.(docx|txt|csv|md)$/i.test(file.name)) {
+    try {
+      input.value = [input.value, await workspace.companyText(file)].filter(Boolean).join('\n\n');
+      input.focus();
+    } catch (error) { note(error.message, true); }
+    return;
+  }
   const kind = kindOf(file);
   if (!kind) {
     note(`Файл «${file.name}» не принят: поддерживаются картинки (png/jpg/webp/gif/svg), шаблоны .pptx/.pdf и пример лендинга .html`, true);
@@ -410,8 +448,8 @@ async function refreshChats() {
     row.className = 'chat-item';
     const a = document.createElement('a');
     a.className = 'title';
-    a.href = '/?session=' + encodeURIComponent(s.id);
-    a.textContent = s.presentation || (s.preview || 'чат без сообщений');
+    a.href = '/workspace#' + encodeURIComponent(s.id);
+    a.textContent = s.preview || 'Новый чат';
     const del = document.createElement('button');
     del.className = 'del';
     del.title = 'Удалить чат';

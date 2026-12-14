@@ -18,7 +18,7 @@
   </header>
   <main>
     <h1>Новая презентация</h1>
-    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Файлы сохраняются в этом браузере.</p>
+    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Скачайте результат до закрытия вкладки. Сессия длится час.</p>
     <div class="studio"><div>
     <form autocomplete="off" id="creator" action="/api/create-presentation" method="post" enctype="multipart/form-data">
       <fieldset id="inputs" disabled>
@@ -30,6 +30,17 @@
           <span class="upload-icon" aria-hidden="true">↑</span><div aria-hidden="true"><b id="filename">Выберите или перетащите файл</b><small>PowerPoint (.pptx) или PDF</small></div>
         </div>
         <button type="button" id="remove" class="quiet" hidden>Убрать шаблон</button>
+        <div id="adapt-options" hidden>
+          <label><input type="checkbox" id="adapt" name="adapt" value="true"> Адаптировать готовую презентацию</label>
+          <div id="brand-fields" hidden>
+            <label>Исходное название<input type="text" name="old_brand" maxlength="160"></label>
+            <label>Новое название<input type="text" name="new_brand" maxlength="160"></label>
+            <label>Новый логотип<input type="file" id="logo" name="logo" accept=".png,.jpg,.jpeg,.svg,.webp"></label>
+          </div>
+        </div>
+        <details class="company"><summary>Данные компании из файла</summary>
+          <label>DOCX, TXT, CSV или MD до 4 МБ<input type="file" id="company" accept=".docx,.txt,.csv,.md"></label>
+        </details>
         <label for="images" class="image-label">Изображения для слайдов <span>по желанию</span></label>
         <div class="attachment" id="image-drop">
           <input type="file" id="images" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.svg">
@@ -45,6 +56,7 @@
         <button type="submit" id="submit" class="primary">Создать презентацию <span aria-hidden="true">→</span></button>
       </fieldset>
     </form>
+    <button id="clear-workspace" type="button" class="quiet">Очистить все материалы</button>
     <p id="status" role="status" aria-live="polite"></p>
     </div><section class="stage" aria-labelledby="preview-heading">
     <div class="stage-header"><h2 id="preview-heading">Предпросмотр</h2><span id="count">Пример темы</span></div>
@@ -64,7 +76,7 @@
       <p id="preview-note" role="status"></p>
       <button type="button" id="retry-preview" class="quiet" hidden>Обновить предпросмотр</button>
       <ul id="issues" hidden></ul>
-      <div class="actions"><a id="download" class="primary" download>Скачать PowerPoint</a><a id="edit">Открыть редактор</a><a id="chat">Попросить правки</a></div>
+      <div class="actions"><button type="button" class="primary" id="pdf">Скачать PDF</button><a id="download" class="secondary" download>Скачать PowerPoint</a><a id="edit">Открыть редактор</a><a id="chat">Попросить правки</a></div>
     </div></section></div>
   </main>
 </body>

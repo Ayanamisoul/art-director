@@ -1,17 +1,20 @@
 """Раздача клиентского приложения и прокси текстовой модели."""
 import asyncio
 import io
+import os
+import time
+from collections import deque
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from config import BACKENDS, DEFAULT_BACKEND
+import config  # загружает настройки хоста
 from core import admin
 from llm import complete
 from tool_names import BROWSER_TOOLS
@@ -25,6 +28,56 @@ app = FastAPI(title='Арт-директор', docs_url=None, redoc_url=None, op
 app.mount('/static', StaticFiles(directory=SITE / 'static'), name='static')
 app.mount('/runtime/python', StaticFiles(directory=RUNTIME / 'python', check_dir=False), name='python')
 app.mount('/runtime/ppt', StaticFiles(directory=NPM / '@web-ppt/core/dist', check_dir=False), name='ppt')
+
+
+MAX_BODY = 2 * 1024 * 1024
+MAX_PARALLEL = max(1, int(os.getenv("ART_DIRECTOR_PARALLEL", "8")))
+PER_MINUTE = max(1, int(os.getenv("ART_DIRECTOR_PER_MINUTE", "60")))
+requests_by_ip = {}
+active_requests = 0
+
+
+@app.middleware("http")
+async def limit_calls(request: Request, call_next):
+    global active_requests
+    if not request.url.path.startswith("/api/client/"):
+        return await call_next(request)
+    headers = {"Cache-Control": "no-store"}
+    if request.method != "POST":
+        response = await call_next(request)
+        response.headers.update(headers)
+        return response
+
+    def reject(code, detail):
+        return JSONResponse({"detail": detail}, status_code=code, headers=headers)
+
+    now = time.monotonic()
+    ip = request.client.host if request.client else "local"
+    if len(requests_by_ip) >= 1024 and ip not in requests_by_ip:
+        for host, history in list(requests_by_ip.items()):
+            if not history or history[-1] <= now - 60:
+                del requests_by_ip[host]
+    if len(requests_by_ip) >= 10000 and ip not in requests_by_ip:
+        return reject(429, "Сервис занят. Повторите запрос через минуту.")
+    history = requests_by_ip.setdefault(ip, deque())
+    while history and history[0] <= now - 60:
+        history.popleft()
+    if len(history) >= PER_MINUTE or active_requests >= MAX_PARALLEL:
+        return reject(429, "Сервис занят. Повторите запрос через минуту.")
+    history.append(now)
+    active_requests += 1
+    try:
+        # Принимаем только конечные JSON-запросы от веб-клиента.
+        length = request.headers.get("content-length", "")
+        if not length.isdecimal():
+            return reject(411, "Укажите размер запроса.")
+        if int(length) > MAX_BODY:
+            return reject(413, "Слишком большой запрос. Сократите текст или начните новый чат.")
+        response = await call_next(request)
+        response.headers.update(headers)
+        return response
+    finally:
+        active_requests -= 1
 
 
 @lru_cache(maxsize=1)
@@ -78,13 +131,14 @@ async def workspace_archive():
 
 @app.get('/api/client/settings')
 async def client_settings():
-    settings = admin.load().model_dump(exclude={'revision'})
+    settings = admin.load().model_dump(exclude={'revision', 'models', 'chat_model', 'judge_model'})
     for connection in settings['connections']:
         connection.pop('url')
     return settings
 
 
 class ModelCall(BaseModel):
+    purpose: Literal['chat', 'judge', 'design'] = 'chat'
     messages: list[dict] = Field(min_length=1)
     tools: list[dict] = Field(default_factory=list)
     output_format: Literal['', 'presentation', 'landing'] = ''
@@ -106,8 +160,14 @@ def permitted(settings, output_format):
 async def model(call: ModelCall):
     settings = admin.load()
     allowed = permitted(settings, call.output_format)
-    tools = [tool for tool in call.tools if tool.get('function', {}).get('name') in allowed]
-    backend = BACKENDS[DEFAULT_BACKEND]
+    tools = [tool for tool in call.tools if isinstance(tool.get('function'), dict)
+             and isinstance(tool['function'].get('name'), str) and tool['function']['name'] in allowed]
+    try:
+        backend = admin.backend(settings, judge=call.purpose == 'judge')
+    except admin.ModelUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if call.purpose != 'chat':
+        tools = []
     try:
         return await asyncio.to_thread(complete, backend['base_url'], backend['api_key'],
                                        backend['model'], call.messages, tools)

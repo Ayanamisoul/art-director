@@ -513,9 +513,9 @@ def design_steps(html_text):
 def model_designer():
     """Вызвать настроенную модель проекта без инструментов (один текстовый ход)."""
     import llm
-    from config import BACKENDS, DEFAULT_BACKEND
+    from core import admin
 
-    backend = BACKENDS[DEFAULT_BACKEND]
+    backend = admin.backend(admin.load())
 
     def chat(system: str, user: str) -> str:
         return llm.chat(backend["base_url"], backend["api_key"], backend["model"],

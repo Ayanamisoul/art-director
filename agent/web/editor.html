@@ -207,12 +207,12 @@ async function refreshPreview() {
   box.replaceChildren();
   const note = document.createElement('p');
   note.className = 'preview-note';
-  note.textContent = info?.ready ? 'Слайды сохранённой версии' : 'Предпросмотр шаблона недоступен.';
+  note.textContent = info?.ready ? (info.warning || 'Слайды сохранённой версии') : 'Предпросмотр шаблона недоступен.';
   box.appendChild(note);
   if (!info?.ready) {
     const link = document.createElement('a');
     link.href = await workspace.fileUrl('/files/' + encodeURIComponent(name) + '.pptx');
-    link.download = name + '.pptx';
+    link.download = (data.title || name) + '.pptx';
     link.textContent = 'Открыть сохранённый PPTX';
     box.appendChild(link);
     return;
@@ -295,7 +295,7 @@ async function save() {
         st.textContent = added > 0 ? 'Сохранено. Слайдов после разбиения: ' + res.slides.length + ' · ' : 'Сохранено · ';
         const link = document.createElement('a');
         link.href = await workspace.fileUrl(res.file);
-        link.download = name + '.pptx';
+        link.download = (data.title || name) + '.pptx';
         link.target = '_blank';
         link.textContent = 'открыть PPTX';
         st.appendChild(link);
