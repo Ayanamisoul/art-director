@@ -1,4 +1,8 @@
 import os
+import base64
+import json
+from io import BytesIO
+from zipfile import ZipFile
 from contextlib import closing
 import sqlite3
 import sys
@@ -9,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-from core import sessions, temporary
+from core import sessions, temporary, library, decks
 
 
 class RetentionTests(unittest.TestCase):
@@ -44,3 +48,53 @@ class RetentionTests(unittest.TestCase):
                 self.assertEqual(sessions.summaries()[0]["id"], chat["id"])
                 self.assertTrue(sessions.delete(chat["id"]))
                 self.assertIsNone(sessions.get(chat["id"]))
+
+
+class LocalLibraryTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(library, "WORKSPACE", root))
+        self.enterContext(patch.object(decks, "DATA_DIR", root / "artifacts"))
+        self.enterContext(patch.object(sessions, "sessions", {}))
+        self.root = root
+        decks.DATA_DIR.mkdir()
+        self.deck = {"title": "Учебная", "slides": [{"image": "pic.png"}],
+                     "theme": {"template": "sample.pptx", "font_id": "test", "logo": "logo.png"}}
+        decks.sidecar_path("demo").write_text(json.dumps(self.deck), encoding="utf-8")
+        decks.pptx_path("demo").write_bytes(b"original")
+        for file in ("assets/pic.png", "assets/logo.png", "assets/unused.png",
+                     "fonts/test.ttf", "templates/sample.pptx"):
+            path = root / file
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(file.encode())
+
+    def test_roundtrip_preserves_deck_and_only_used_files(self):
+        copy = json.loads(library.pack("demo", "tab-1"))
+        with ZipFile(BytesIO(base64.b64decode(copy["archive"]))) as archive:
+            self.assertEqual(set(archive.namelist()), {"deck.pptx", "deck.json", "assets/pic.png",
+                "assets/logo.png", "fonts/test.ttf", "templates/sample.pptx"})
+        (self.root / "assets/pic.png").unlink()
+        restored = json.loads(library.restore(copy["id"], copy["archive"]))
+        self.assertEqual(decks.read_presentation(restored["name"]), self.deck)
+        self.assertEqual(decks.pptx_path(restored["name"]).read_bytes(), b"original")
+        self.assertEqual((self.root / "assets/pic.png").read_bytes(), b"assets/pic.png")
+        self.assertEqual(sessions.get(restored["session_id"])["presentation"], restored["name"])
+        self.assertEqual(json.loads(library.pack(restored["name"], "tab-2"))["id"], copy["id"])
+        self.assertNotEqual(json.loads(library.pack("demo", "tab-2"))["id"], copy["id"])
+
+    def test_invalid_archive_does_not_replace_existing_deck(self):
+        key = "a" * 32
+        path = decks.pptx_path("presentation_" + key)
+        path.write_bytes(b"last saved")
+        stream = BytesIO()
+        with ZipFile(stream, "w") as archive:
+            archive.writestr("deck.json", json.dumps({"slides": [{"image": "../private"}]}))
+            archive.writestr("deck.pptx", b"new")
+        with self.assertRaises(ValueError):
+            library.restore(key, base64.b64encode(stream.getvalue()))
+        self.assertEqual(path.read_bytes(), b"last saved")
+
+    def test_large_copy_keeps_download_available(self):
+        with patch.object(library, "MAX_ARCHIVE", 10), self.assertRaises(OverflowError):
+            library.pack("demo", "tab-1")
+        self.assertEqual(decks.pptx_path("demo").read_bytes(), b"original")

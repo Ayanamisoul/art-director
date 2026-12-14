@@ -291,8 +291,9 @@ async function save() {
         const added = res.slides.length - data.slides.length;
         data.slides = res.slides;
         renderEditor();
-        st.className = 'ok';
-        st.textContent = added > 0 ? 'Сохранено. Слайдов после разбиения: ' + res.slides.length + ' · ' : 'Сохранено · ';
+        const failed = r.headers.get('x-local-copy') === 'failed';
+        st.className = failed ? 'err' : 'ok';
+        st.textContent = failed ? 'Только в этой вкладке · ' : added > 0 ? 'Сохранено. Слайдов после разбиения: ' + res.slides.length + ' · ' : 'Сохранено · ';
         const link = document.createElement('a');
         link.href = await workspace.fileUrl(res.file);
         link.download = (data.title || name) + '.pptx';

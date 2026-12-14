@@ -18,7 +18,11 @@
   </header>
   <main>
     <h1>Новая презентация</h1>
-    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Скачайте результат до закрытия вкладки.</p>
+    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Презентации сохраняются в этом браузере. На общем компьютере очистите библиотеку после работы.</p>
+    <details id="library" hidden>
+      <summary>Сохранённые презентации <span id="library-count"></span></summary>
+      <div id="library-items"></div>
+    </details>
     <div class="studio"><div>
     <form autocomplete="off" id="creator" action="/api/create-presentation" method="post" enctype="multipart/form-data">
       <fieldset id="inputs" disabled>

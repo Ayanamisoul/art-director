@@ -243,30 +243,10 @@ form.addEventListener('submit', async event => {
     const response = await workspace.fetch(form.action, {method: 'POST', body: data}, report);
     const answer = await response.json().catch(() => ({}));
     if (!response.ok || !answer.file) throw new Error(typeof answer.detail === 'string' ? answer.detail : 'Не удалось собрать презентацию.');
-    const download = document.querySelector('#download');
-    if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
-    download.href = await workspace.fileUrl(answer.file);
-    download.download = (answer.title || 'Презентация') + '.pptx';
-    document.querySelector('#result-title').textContent = answer.title;
-    document.querySelector('#count').textContent = 'Слайдов: ' + answer.slides;
-    document.querySelector('#edit').href = '/editor/' + encodeURIComponent(answer.name);
-    document.querySelector('#chat').href = '/workspace#' + encodeURIComponent(answer.session_id);
-    const issues = document.querySelector('#issues');
-    issues.replaceChildren();
-    for (const issue of answer.validation?.issues || []) {
-      const item = document.createElement('li');
-      item.textContent = issue;
-      issues.append(item);
+    await showResult(answer);
+    if (response.headers.get('x-local-copy') === 'failed') {
+      report('Копия в браузере не сохранена. Скачайте PPTX до закрытия вкладки.', true);
     }
-    issues.hidden = !issues.childElementCount;
-    report(!issues.hidden ? 'Черновик готов. Проверьте замечания перед скачиванием.' :
-      answer.validation?.status === 'unavailable' ? 'Файл готов. Автоматическая проверка содержания недоступна.' : 'Презентация готова.');
-    result.hidden = false;
-    document.querySelector('#sample').hidden = true;
-    activeDeck = {name: answer.name, pages: 0, index: 1, version: ''};
-    loadPreview(activeDeck);
-    document.querySelector('#result-title').focus({preventScroll: true});
-    result.scrollIntoView({block: 'nearest'});
   } catch (error) {
     report(error instanceof TypeError ? 'Не удалось связаться с сайтом. Проверьте соединение и попробуйте снова.' : error.message, true);
   } finally {
@@ -276,3 +256,76 @@ form.addEventListener('submit', async event => {
   }
 });
 fields.disabled = false;
+
+async function showResult(answer) {
+  const download = document.querySelector('#download');
+  if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
+  download.href = await workspace.fileUrl(answer.file);
+  download.download = (answer.title || 'Презентация') + '.pptx';
+  document.querySelector('#result-title').textContent = answer.title;
+  document.querySelector('#count').textContent = 'Слайдов: ' + answer.slides;
+  document.querySelector('#edit').href = '/editor/' + encodeURIComponent(answer.name);
+  document.querySelector('#chat').href = '/workspace#' + encodeURIComponent(answer.session_id);
+  const issues = document.querySelector('#issues');
+  issues.replaceChildren();
+  for (const issue of answer.validation?.issues || []) {
+    const item = document.createElement('li');
+    item.textContent = issue;
+    issues.append(item);
+  }
+  issues.hidden = !issues.childElementCount;
+  report(!issues.hidden ? 'Черновик готов. Проверьте замечания перед скачиванием.' :
+    answer.validation?.status === 'unavailable' ? 'Файл готов. Автоматическая проверка содержания недоступна.' : 'Презентация готова.');
+  result.hidden = false;
+  document.querySelector('#sample').hidden = true;
+  activeDeck = {name: answer.name, pages: 0, index: 1, version: ''};
+  loadPreview(activeDeck);
+  document.querySelector('#result-title').focus({preventScroll: true});
+  result.scrollIntoView({block: 'nearest'});
+}
+
+const library = document.getElementById('library');
+function refreshLibrary() {
+  const saved = workspace.savedPresentations();
+  library.hidden = !saved.length;
+  if (location.hash === '#library') library.open = true;
+  document.getElementById('library-count').textContent = saved.length;
+  const items = document.getElementById('library-items');
+  items.replaceChildren();
+  for (const item of saved) {
+    const row = document.createElement('div');
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'quiet';
+    open.textContent = item.title || 'Без названия';
+    open.onclick = async () => {
+      if (fields.disabled) return;
+      fields.disabled = true;
+      report('Открываем сохранённую презентацию…');
+      try {
+        await showResult(await workspace.openSaved(item.id));
+        library.open = false;
+      } catch {
+        report('Не удалось открыть копию. Попробуйте открыть её в новой вкладке.', true);
+      } finally { fields.disabled = false; }
+    };
+    const meta = document.createElement('small');
+    meta.textContent = 'Слайдов: ' + item.slides + ' · ' + new Date(item.updated).toLocaleDateString('ru-RU');
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'quiet';
+    remove.textContent = 'Удалить';
+    remove.onclick = () => {
+      if (confirm('Удалить сохранённую копию «' + open.textContent + '» из этого браузера?')) {
+        workspace.removeSaved(item.id);
+        report('Копия удалена из браузера. Открытые слайды остаются в текущей вкладке.');
+      }
+    };
+    row.append(open, meta, remove);
+    items.append(row);
+  }
+}
+refreshLibrary();
+window.addEventListener('library-change', refreshLibrary);
+window.addEventListener('storage', refreshLibrary);
+window.addEventListener('pageshow', refreshLibrary);

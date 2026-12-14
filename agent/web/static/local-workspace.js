@@ -1,21 +1,92 @@
 const workspace = (() => {
   let connection;
   const sessionKey = 'art-workspace-v2';
-  const previous = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
+  const copyPrefix = 'art-director:deck:v1:';
+  let previous;
+  let temporary = false;
+  try { previous = JSON.parse(sessionStorage.getItem(sessionKey)); }
+  catch { temporary = true; }
   const workspaceId = previous?.id || Array.from(crypto.getRandomValues(new Uint8Array(16)),
     byte => byte.toString(16).padStart(2, '0')).join('');
   const session = JSON.stringify({id: workspaceId});
-  sessionStorage.setItem(sessionKey, session);
+  try { sessionStorage.setItem(sessionKey, session); }
+  catch { temporary = true; }
+
+  function storageNotice(message, error = false) {
+    const header = document.querySelector('.site-header');
+    if (!header) return;
+    let notice = header.querySelector('.storage-notice');
+    if (!notice) {
+      notice = document.createElement('span');
+      notice.className = 'storage-notice';
+      notice.setAttribute('role', 'status');
+      header.append(notice);
+    }
+    notice.classList.toggle('failed', error);
+    notice.textContent = message;
+  }
+
+  function copyKeys() {
+    return Object.keys(localStorage).filter(key => key.startsWith(copyPrefix));
+  }
+
+  function savedPresentations() {
+    const entries = [];
+    try {
+      for (const key of copyKeys()) {
+        try {
+          const {id, title, slides, updated} = JSON.parse(localStorage.getItem(key));
+          if (/^[0-9a-f]{32}$/.test(id) && key === copyPrefix + id) entries.push({id, title, slides, updated});
+        } catch { storageNotice('Одна из копий не читается. Остальные доступны.', true); }
+      }
+    } catch { storageNotice('Хранилище браузера недоступно. Скачайте результат до закрытия вкладки.', true); }
+    return entries.sort((a, b) => b.updated - a.updated);
+  }
+
+  function storeCopy(result) {
+    try {
+      if (result.copyError) throw new Error('archive');
+      const copy = JSON.parse(result.copy);
+      copy.updated = Date.now();
+      localStorage.setItem(copyPrefix + copy.id, JSON.stringify(copy));
+    } catch (error) {
+      const reason = error.name === 'QuotaExceededError' ? 'Недостаточно места в браузере.' :
+        'Не удалось сохранить копию в браузере.';
+      storageNotice(reason + ' Скачайте текущую версию PPTX до закрытия вкладки.', true);
+      return false;
+    }
+    storageNotice('Презентация сохранена в этом браузере');
+    window.dispatchEvent(new Event('library-change'));
+    return true;
+  }
+
+  async function openSaved(id) {
+    const copy = JSON.parse(localStorage.getItem(copyPrefix + id));
+    if (!copy || copy.id !== id) throw new Error('Сохранённая копия недоступна.');
+    const response = await send({restore: {id, archive: copy.archive}});
+    return response.json();
+  }
+
+  function removeSaved(id) {
+    localStorage.removeItem(copyPrefix + id);
+    window.dispatchEvent(new Event('library-change'));
+  }
 
   function clear() {
-    if (sessionStorage.getItem(sessionKey) !== session) return;
+    if (!temporary && sessionStorage.getItem(sessionKey) !== session) return;
+    try {
+      for (const key of copyKeys()) localStorage.removeItem(key);
+    } catch {
+      storageNotice('Браузер заблокировал очистку. Проверьте настройки данных сайта.', true);
+    }
+    pending.clear();
     connection?.postMessage({clear: true});
-    sessionStorage.removeItem(sessionKey);
+    if (!temporary) sessionStorage.removeItem(sessionKey);
     location.replace('/');
   }
 
   function checkSession() {
-    if (sessionStorage.getItem(sessionKey) !== session) {
+    if (!temporary && sessionStorage.getItem(sessionKey) !== session) {
       location.replace('/');
     }
   }
@@ -23,7 +94,7 @@ const workspace = (() => {
   document.addEventListener('visibilitychange', checkSession);
   document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('clear-workspace')?.addEventListener('click', () => {
-      if (confirm('Удалить все материалы и чаты этой вкладки? Скачанные файлы сохранятся.')) clear();
+      if (confirm('Удалить все сохранённые презентации этого сайта в браузере и материалы текущей вкладки? Скачанные файлы сохранятся.')) clear();
     });
   });
   let sequence = 0;
@@ -42,7 +113,6 @@ const workspace = (() => {
       };
       connection = worker.port;
       connection.onmessage = ({data: result}) => {
-        if (result.stage === 'expired') return clear();
         const request = pending.get(result.id);
         if (result.stage) {
           request?.onProgress?.(result.stage);
@@ -50,6 +120,10 @@ const workspace = (() => {
         }
         if (!request) return;
         pending.delete(result.id);
+        if (result.copy || result.copyError) {
+          const saved = storeCopy(result);
+          result.headers.push(['x-local-copy', saved ? 'saved' : 'failed']);
+        }
         if (result.error) request.reject(new Error(result.error));
         else request.resolve(new Response(result.bytes, {status: result.status, headers: result.headers}));
       };
@@ -64,7 +138,7 @@ const workspace = (() => {
     const id = ++sequence;
     return new Promise((resolve, reject) => {
       pending.set(id, {resolve, reject, onProgress});
-      connection.postMessage({...data, id}, [data.body]);
+      connection.postMessage({...data, id, workspaceId}, data.body ? [data.body] : []);
     });
   }
 
@@ -228,5 +302,5 @@ const workspace = (() => {
     });
   }
 
-  return {fetch: localFetch, companyText, file, fileUrl, download, previews, slideUrl, savePdf};
+  return {fetch: localFetch, savedPresentations, openSaved, removeSaved, companyText, file, fileUrl, download, previews, slideUrl, savePdf};
 })();

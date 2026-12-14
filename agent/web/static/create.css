@@ -52,3 +52,11 @@ textarea { display:block; width:100%; resize:vertical; min-height:145px; font-si
 .company label, #brand-fields label { font-size:.92rem; margin-top:12px }
 .company input, #brand-fields input { display:block; margin-top:6px; max-width:100%; width:100% }
 #brand-fields input[type=text] { padding:9px; border:1px solid var(--line); border-radius:6px }
+#library { padding:13px 17px; margin:0 0 24px; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface) }
+#library summary { color:var(--accent); font-weight:600 }
+#library-count { padding:2px 8px; border-radius:12px; background:var(--wash); font-size:.85rem }
+#library-items { max-height:245px; overflow:auto }
+#library-items > div { display:flex; gap:12px; flex-wrap:wrap; align-items:center; border-top:1px solid var(--line); padding:6px 0; margin-top:8px }
+#library-items button:first-child { flex:1 1 155px; text-align:left; overflow-wrap:anywhere; font-weight:600 }
+#library-items small { color:var(--muted) }
+#library-items button:last-child { color:var(--error) }
