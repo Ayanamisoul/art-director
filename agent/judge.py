@@ -63,6 +63,85 @@ def interpret_verdict(raw):
     return {"ok": ok, "issues": issues[:5], "status": "passed" if ok else "issues"}
 
 
+def requested_layout(brief):
+    text = brief.casefold()
+    table = bool(re.search(r"\b(?:таблицу|таблицей|в таблице|в виде таблицы|таблица)\b", text)
+                 and not re.search(r"\b(?:без таблиц|не (?:нужна|добавляй|делай) таблиц)", text))
+    count = re.search(r"(?<![\d–—-])\b(\d{1,2})\s+слайд(?:ов|а)?\b", text)
+    if count and not re.search(r"(?:до|от|около|примерно|минимум|максимум|больше|менее)\s+$", text[:count.start()]):
+        return int(count[1]), table
+    return None, table
+
+
+def period_series(brief):
+    """Recognize a single explicit ordered series of integer quantities."""
+    matches = re.findall(r"\bпо\s+(неделям|дням|месяцам|кварталам)\s*[:—-]?\s*"
+                         r"(\d+(?:[,;]\s+\d+){2,})(?![\d;]|[.,]\d|,\s*\d)", brief.casefold())
+    if len(matches) != 1:
+        return None
+    period, values = matches[0]
+    label = {"неделям": "Неделя", "дням": "День", "месяцам": "Месяц", "кварталам": "Квартал"}
+    return label[period], re.split(r"[,;]\s+", values)
+
+
+def reconcile_slide_count(issues, brief, slides):
+    """Use the saved deck as the authority for an explicit slide count."""
+    count, _ = requested_layout(brief)
+    if count != len(slides):
+        return issues
+    count_only = re.compile(
+        r"^(?:(?:количество|число) слайдов (?:не совпадает|не соответствует|отличается)"
+        r"(?: (?:с |от )?(?:запрос\w*|требовани\w*|задани\w*))?(?:\s*\([^)]*\))?"
+        r"|\d+ слайд\w* вместо (?:запрошенных )?\d+)[.!]?$", re.I)
+    return [issue for issue in issues if not count_only.fullmatch(issue.strip())]
+
+
+def check_deck_request(brief, slides):
+    """Check explicit constraints even when the semantic judge overlooks them."""
+    issues = []
+    text = brief.casefold()
+    count, table = requested_layout(brief)
+    if table and not any(s.get("table") for s in slides):
+        issues.append("Добавьте запрошенную таблицу с заголовками и строками.")
+    if count and count != len(slides):
+        issues.append(f"Запрошено слайдов — {count}, получилось — {len(slides)}. Проверьте объём.")
+    if re.search(r"байт|машинн\w* код|hex|шестнадцатерич", text):
+        output = " ".join(json.dumps(slides, ensure_ascii=False).upper().split())
+        for literal in re.findall(r"(?<!\w)(?:[0-9A-Fa-f]{2} ){2,}[0-9A-Fa-f]{2}(?!\w)", brief):
+            if literal.upper() not in output:
+                issues.append(f"В слайдах отсутствует последовательность байтов {literal}.")
+    series = period_series(brief) if table else None
+    if series:
+        _, values = series
+        data = [s["table"]["rows"] for s in slides if s.get("table")]
+        if not any([row[col] for row in rows][:len(values)] == values
+                   for rows in data if rows for col in range(len(rows[0]))):
+            issues.append("Сверьте значения в таблице по порядку — " + ", ".join(values) + ".")
+    for slide in slides:
+        cells = [str(c) for row in slide.get("table", {}).get("rows", []) for c in row]
+        if any(re.match(r"^\s*(?:[<>]=?|[≥≤])\s*\d", c) and c.strip() not in brief for c in cells):
+            issues.append("В таблице появились знаки сравнения. Перенесите точные значения из задания.")
+            break
+    if series:
+        # A figure can survive while the model silently changes its unit.
+        result = json.dumps(slides, ensure_ascii=False).casefold()
+        for value in set(series[1]):
+            unit = re.search(rf"(?<!\d){re.escape(value)}\s+(?:рабоч\w+\s+)?(дн\w*|час\w*|минут\w*|руб\w*|%)", result)
+            if unit and unit[0] not in text:
+                issues.append(f"Проверьте единицы измерения. В исходнике нет значения «{unit[0]}».")
+        numbers = set(re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)?", text))
+        visible = set(re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)?", result))
+        missing = sorted(numbers - visible - {str(count)})
+        if missing:
+            issues.append("Сверьте с заданием пропущенные числа — " + ", ".join(missing) + ".")
+    months = r"\b(?:январ|феврал|март|апрел|ма[йяе]|июн|июл|август|сентябр|октябр|ноябр|декабр)"
+    if re.search(months, text) and not re.search(r"\b(?:19|20)\d\d\b", text):
+        years = sorted(set(re.findall(r"\b(?:19|20)\d\d\b", json.dumps(slides, ensure_ascii=False))))
+        if years:
+            issues.append("В задании нет года. Проверьте добавленные значения " + ", ".join(years) + ".")
+    return issues
+
+
 def sections(summary, limit=8000):
     """Сохраняем полные слайды на границах частей, если это возможно."""
     if len(summary) <= limit:

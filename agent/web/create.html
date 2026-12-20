@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Создать презентацию · Арт-директор</title>
   <link rel="stylesheet" href="/static/ui.css">
-  <link rel="stylesheet" href="/static/create.css?v=3">
+  <link rel="stylesheet" href="/static/create.css?v=5">
   <script src="/static/font-upload.js" defer></script>
-  <script src="/static/create.js?v=6" defer></script>
+  <script src="/static/create.js?v=8" defer></script>
 <script type="importmap">{"imports":{"@web-ppt/core":"/runtime/ppt/core.js","@web-ppt/core/pdf":"/runtime/ppt/pdf.js","@web-ppt/core/zip":"/runtime/ppt/zip.js","fflate":"/runtime/fflate.mjs"}}</script>
 <script src="/static/local-workspace.js"></script>
 </head>
@@ -18,7 +18,7 @@
   </header>
   <main>
     <h1>Новая презентация</h1>
-    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Презентации сохраняются в этом браузере. На общем компьютере очистите библиотеку после работы.</p>
+    <p class="intro">Опишите задачу и приложите шаблон. Готовые слайды появятся здесь. Копии PowerPoint сохраняются в этом браузере. После правок PDF скачайте его до закрытия вкладки. На общем компьютере очистите библиотеку после работы.</p>
     <details id="library" hidden>
       <summary>Сохранённые презентации <span id="library-count"></span></summary>
       <div id="library-items"></div>
@@ -26,6 +26,10 @@
     <div class="studio"><div>
     <form autocomplete="off" id="creator" action="/api/create-presentation" method="post" enctype="multipart/form-data">
       <fieldset id="inputs" disabled>
+        <div id="composition">
+          <label><input id="compose" name="compose" type="checkbox" value="true"> Собрать из готового текста без модели</label>
+          <p id="outline-hint" hidden>Начните с названия презентации. Разделяйте слайды пустой строкой. Первая строка блока станет заголовком, остальные — содержанием. Для таблицы разделите колонки знаком |.</p>
+        </div>
         <label for="brief">О чём презентация?</label>
         <textarea id="brief" name="brief" rows="5" required placeholder="Например, объясни первокурсникам, как работает память компьютера. На 8 слайдах, с примерами."></textarea>
         <label for="template">Шаблон <span>по желанию</span></label>
@@ -34,6 +38,27 @@
           <span class="upload-icon" aria-hidden="true">↑</span><div aria-hidden="true"><b id="filename">Выберите или перетащите файл</b><small>PowerPoint (.pptx) или PDF</small></div>
         </div>
         <button type="button" id="remove" class="quiet" hidden>Убрать шаблон</button>
+        <div id="source-options" hidden>
+          <label for="operation">Что сделать с файлом?</label>
+          <select id="operation">
+            <option value="">Создать новую презентацию в этом стиле</option>
+            <option value="text">Заменить текст или число</option>
+            <option value="image">Заменить изображение</option>
+            <option value="page">Заменить слайд целиком</option>
+            <option value="delete">Удалить слайд</option>
+          </select>
+          <fieldset id="exact" hidden disabled>
+            <p>Остальные элементы останутся на месте. Правка выполняется в браузере без обращения к модели.</p>
+            <div id="exact-text">
+              <label>Что найти<input id="original-text" type="text"></label>
+              <label>На что заменить<input id="replacement-text" type="text"></label>
+            </div>
+            <label>Номер слайда <span id="all-pages">оставьте пустым для всех</span><input id="page-number" type="number" min="1"></label>
+            <label id="picture-field">Номер изображения <span>если их несколько, сверху вниз и слева направо</span><input id="picture-number" type="number" min="1"></label>
+            <label id="file-field">Файл для замены <span id="formats"></span><input id="replacement-file" type="file"></label>
+          </fieldset>
+        </div>
+        <fieldset id="generation-options">
         <div id="adapt-options" hidden>
           <label><input type="checkbox" id="adapt" name="adapt" value="true"> Адаптировать готовую презентацию</label>
           <div id="brand-fields" hidden>
@@ -57,6 +82,7 @@
           <span class="upload-icon" aria-hidden="true">Аа</span><div aria-hidden="true"><b id="font-name">Выбрать свой шрифт</b><small>Статический TrueType (.ttf), до 16 МБ</small></div>
         </div>
         <button type="button" id="remove-font" class="quiet" hidden>Убрать шрифт</button>
+        </fieldset>
         <button type="submit" id="submit" class="primary">Создать презентацию <span aria-hidden="true">→</span></button>
       </fieldset>
     </form>
@@ -80,7 +106,7 @@
       <p id="preview-note" role="status"></p>
       <button type="button" id="retry-preview" class="quiet" hidden>Обновить предпросмотр</button>
       <ul id="issues" hidden></ul>
-      <div class="actions"><button type="button" class="primary" id="pdf">Скачать PDF</button><a id="download" class="secondary" download>Скачать PowerPoint</a><a id="edit">Открыть редактор</a><a id="chat">Попросить правки</a></div>
+      <div class="actions"><button type="button" class="primary" id="pdf">Скачать PDF</button><a id="download" class="secondary" download>Скачать PowerPoint</a><a id="edit">Открыть редактор</a><a id="chat">Попросить правки</a><button type="button" class="quiet" id="continue-edit">Править этот файл</button></div>
     </div></section></div>
   </main>
 </body>

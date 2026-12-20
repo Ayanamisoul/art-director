@@ -1,7 +1,6 @@
 """Конфигурация агента: читает .env и выбирает бэкенд LLM.
 
-Бэкенд один — Z.ai (GLM), тот же OpenAI-совместимый протокол, поэтому если
-понадобится другой провайдер — достаточно дополнить словарь BACKENDS.
+По умолчанию используется Z.ai. Локальный Ollama подключается отдельно без ключа.
 """
 import os
 from pathlib import Path
@@ -35,3 +34,10 @@ BACKENDS = {
 }
 
 DEFAULT_BACKEND = "zai"
+if local_model := os.environ.get("ART_OLLAMA_MODEL", "").strip():
+    BACKENDS["ollama"] = {
+        "base_url": "http://127.0.0.1:11434/v1",
+        "api_key": "",
+        "model": local_model,
+    }
+    DEFAULT_BACKEND = "ollama"

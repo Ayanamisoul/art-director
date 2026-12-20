@@ -43,6 +43,19 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
     tools.extend(admin.schema(c) for c in connections.values())
     tools = admin.permitted_tools(settings, output_format, tools)
     available = {t["function"]["name"] for t in tools}
+    # The creation form already supplies the template, assets and destination.
+    # Limit new decks to the content schema unless an external tool is enabled.
+    fresh = (selections or {}).get("save_presentation", {}).get("fresh")
+    if fresh and "save_presentation" in available and not available.intersection(connections):
+        save = next(t["function"] for t in tools if t["function"]["name"] == "save_presentation")
+        schema = save["parameters"]
+        allowed = {"title", "slides", "subtitle"}
+        schema = {**schema, "properties": {k: v for k, v in schema["properties"].items() if k in allowed},
+                  "required": ["title", "slides"]}
+        tools = [{"type": "function", "function": {**save, "parameters": schema,
+                  "description": "Сохранить новую презентацию. Передай title и заполненный массив slides. "
+                                 "Файл, оформление и шаблон заданы в форме."}}]
+        available = {"save_presentation"}
     for _ in range(MAX_TOOL_ROUNDS):
         message = await complete_turn(backend, messages, tools)
         messages.append(message)  # важно: с tool_calls, чтобы модель видела свои вызовы
@@ -62,6 +75,8 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": "Повтори вызов. Аргументы должны быть объектом JSON."})
                 continue
+            if fresh and name == "save_presentation":
+                args = {k: v for k, v in args.items() if k in {"title", "slides", "subtitle"}}
             if selections and name in selections:
                 args.update(selections[name])
             call["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
@@ -81,6 +96,12 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                 "tool_call_id": call["id"],
                 "content": result,
             })
+
+        if fresh and any(m.get("role") == "tool" and
+                         m["content"].startswith("Презентация сохранена и прошла проверку:")
+                         for m in messages[-len(message["tool_calls"]):]):
+            messages.append({"role": "assistant", "content": "Презентация готова."})
+            return "Презентация готова."
 
     return "слишком много вызовов инструментов подряд — остановился, попробуй переформулировать"
 

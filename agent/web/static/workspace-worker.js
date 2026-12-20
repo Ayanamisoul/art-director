@@ -62,7 +62,7 @@ self.onconnect = event => {
         const [status, headers, bytes] = await request(data.method, data.path, data.query, data.headers, new Uint8Array(data.body));
         const result = {id: data.id, status, headers, bytes};
         if (status === 200 && data.method === 'POST' && (data.path === '/api/chat' ||
-            data.path === '/api/create-presentation' || data.path.startsWith('/api/presentation/'))) {
+            data.path === '/api/create-presentation' || data.path === '/api/edit-original' || data.path.startsWith('/api/presentation/'))) {
           const answer = JSON.parse(new TextDecoder().decode(bytes));
           const name = answer.saved?.presentation || (answer.file?.endsWith('.pptx') &&
             answer.file.slice('/files/'.length, -'.pptx'.length));

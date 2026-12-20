@@ -67,6 +67,8 @@ def adaptation_issues(name, template):
     issues = []
     for index, (before, after) in enumerate(zip(source.slides, result.slides), 1):
         previous, current = signature(before), signature(after)
+        if previous.keys() - current.keys():
+            issues.append(f"Слайд {index}. Восстановите пропущенные поля с текстом.")
         if any(previous[key] != current[key] for key in previous.keys() & current.keys()):
             issues.append(f"Слайд {index}. Проверьте шрифты и положение текста по шаблону.")
     return issues
@@ -167,9 +169,17 @@ def agent_save_presentation(name: str, title: str, slides: list[dict],
                             subtitle: str = "", accent_color: str = "",
                             template: str = "", template_images: str | None = None,
                             font_id: str = "", adapt: bool = False, old_brand: str = "",
-                            new_brand: str = "", logo: str = "") -> str:
+                            new_brand: str = "", logo: str = "", fresh: bool = False) -> str:
     """Сборка по структуре от модели. Строка-ответ для модели (как в MCP-инструменте).
     Если template не передан — применяется выбранный пользователем (или свежий)."""
+    if fresh:
+        if any("source_slide" in s or "template_fields" in s for s in slides):
+            return "Для новой темы заполни title и bullets, cards или table без source_slide и template_fields."
+        if len(slides) > 1 and not any(s.get("kind", "content") not in {"title", "section", "closing"}
+                                       or any(s.get(k) for k in ("bullets", "cards", "stats", "table", "subsections",
+                                                                 "content", "text", "body", "items", "image"))
+                                       for s in slides):
+            return "В презентации только заголовки. Добавь слайды с объяснениями и примерами."
     if template == "__auto__":
         template = "" if sidecar_path(name).exists() else newest() or "__none__"
     elif not template and not sidecar_path(name).exists():
@@ -182,6 +192,9 @@ def agent_save_presentation(name: str, title: str, slides: list[dict],
         count = read_template(template, count=1)["total"]
         if [slide.get("source_slide") for slide in slides] != list(range(1, count + 1)):
             return f"Сохрани исходные слайды с source_slide от 1 до {count} по порядку."
+        if any(isinstance(fields := s.get("template_fields"), dict)
+               and any(isinstance(v, str) and not v.strip() for v in fields.values()) for s in slides):
+            return "Не очищай поля. Передавай только изменяемые ID, остальные поля сохранятся автоматически."
         theme.update(logo=logo, old_brand=old_brand, new_brand=new_brand)
     if font_id:
         theme["font_id"] = font_id

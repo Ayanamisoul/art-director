@@ -7,6 +7,7 @@ from collections import deque
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.error import HTTPError
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -171,6 +172,10 @@ async def model(call: ModelCall):
     try:
         return await asyncio.to_thread(complete, backend['base_url'], backend['api_key'],
                                        backend['model'], call.messages, tools)
+    except HTTPError as exc:
+        if exc.code == 429:
+            raise HTTPException(429, "Модель исчерпала лимит запросов или баланс. Проверьте тариф или выберите другую модель.") from exc
+        raise HTTPException(502, 'Модель не ответила. Проверьте настройки подключения.') from exc
     except Exception as exc:
         raise HTTPException(502, 'Модель не ответила. Проверьте настройки подключения.') from exc
 

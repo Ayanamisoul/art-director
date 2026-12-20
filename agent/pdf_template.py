@@ -47,7 +47,7 @@ def _style(span, preview, zoom):
     name = re.sub(r"^[A-Z]{6}\+", "", span["font"])
     bold = bool(span["flags"] & 16) or bool(re.search("Bold|Heavy|Black", name, re.I))
     italic = bool(span["flags"] & 2) or bool(re.search("Italic|Oblique", name, re.I))
-    if not name or name.startswith("Type3"):
+    if not name or name.startswith(("Type3", "Unnamed-T3")):
         # Outlined Figma fonts carry no family metadata. Match the measured run
         # width against installed Cyrillic-capable faces, preserving editability.
         text = span["text"].replace("\u2028", "").replace("\n", "")
@@ -72,7 +72,7 @@ def _style(span, preview, zoom):
                 ink = (sum(bytes(mask))/255)/(100**2)
                 error += .4*abs(ink-density)/max(density, .1)
             candidates.append((error, family, weight))
-        _, name, bold = min(candidates, default=(0, "Arial", False))
+        _, name, bold = min(candidates, default=(0, "Arial", size >= 56))
     else:
         name = re.sub(r"(?:[-, ]?(?:BoldItalic|BoldOblique|Italic|Oblique|Bold|Regular|Roman))?(?:MT|PSMT)?$", "", name)
         name = {"Times": "Times New Roman", "TimesNewRomanPS": "Times New Roman",
@@ -99,7 +99,7 @@ def _blocks(page):
             continue
         box = fitz.Rect(block["bbox"])
         span = max(spans, key=lambda s: (s["size"], len(s["text"])))
-        if preview is None and (span["font"].startswith("Type3") or not span["font"]):
+        if preview is None and (span["font"].startswith(("Type3", "Unnamed-T3")) or not span["font"]):
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY, alpha=False)
             preview = Image.frombytes("L", (pix.width, pix.height), pix.samples)
         center = (box.x0 + box.x1) / 2
@@ -507,19 +507,26 @@ def render_pdf_template(prs, slides, template, mode, slide_width, plain_bullets,
             kind, image = sd.get("kind", "content"), slide_image(sd)
             if kind == "title":
                 layout = first
-            elif kind == "closing":
+            elif kind == "closing" and not uses_body(sd):
                 layout = layouts[-1]
             else:
-                pool = middle
+                pool = [p for p in middle if p.has_text and p.body_box().height > .34*p.height] or middle
+                if not image and not sd.get("stats") and not sd.get("cards"):
+                    clean = [p for p in pool if not p.panels and not p.images]
+                    pool = clean or [p for p in pool if not p.panels] or pool
+                    # Keep side-by-side layouts for short conclusions. Long text and
+                    # tables benefit from full-width fields with a separate heading.
+                    if sd.get("table") or len(sd["title"]) > 42 or len(sd.get("bullets", [])) > 3:
+                        pool = [p for p in pool if not p.vertical] or pool
                 if image:
-                    pool = [p for p in middle if p.vertical] or pool
+                    pool = [p for p in pool if p.vertical] or pool
                 elif sd.get("cards"):
-                    pool = [p for p in middle if p.card_row(len(sd["cards"]))] or pool
+                    pool = [p for p in pool if p.card_row(len(sd["cards"]))] or pool
                 elif sd.get("stats"):
-                    pool = [p for p in middle if p.vertical] or pool
+                    pool = [p for p in pool if p.vertical] or pool
                 elif sd.get("table"):
-                    pool = [p for p in middle if p.horizontal and not p.vertical] or pool
-                layout = min(pool, key=lambda p: uses[p])
+                    pool = [p for p in pool if p.horizontal and not p.vertical] or pool
+                layout = min(pool, key=lambda p: (uses[p], p.vertical is not None))
                 uses[layout] += 1
             if layout not in backgrounds:
                 backgrounds[layout] = _background(layout, common_art, common_images, mode)

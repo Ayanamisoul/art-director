@@ -1,11 +1,18 @@
 """Editable PowerPoint tables for slide-sized datasets."""
 from math import sqrt
+import re
 
 from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Pt
 
 from slide_layout import fit_body
+
+
+def is_placeholder(text):
+    return not text.strip() or text.strip().lower() in {"…", "...", "][", "[]", "{}", "tbd"} or bool(
+        re.search(r"\[(?:число|номер|название|заголовок|вставьте|текст|значение|дата|placeholder)(?:\s+[^]]*)?\]",
+                  text, re.I))
 
 
 def checked_table(value):
@@ -20,6 +27,8 @@ def checked_table(value):
             any(type(c) not in (str, int, float) for c in r) for r in rows):
         raise ValueError("В каждой строке таблицы нужно значение для каждой колонки.")
     rows = [[str(c) for c in row] for row in rows]
+    if any(is_placeholder(c) for row in [headers, *rows] for c in row):
+        raise ValueError("Заполните все ячейки таблицы значениями из задания.")
     if sum(len(c) for r in [headers, *rows] for c in r) > 8000:
         raise ValueError("Разделите большую таблицу по темам.")
     return {"headers": headers, "rows": rows}

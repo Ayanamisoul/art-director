@@ -18,7 +18,7 @@ except Exception:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -31,7 +31,7 @@ from core.artifacts import DATA_DIR, saved_results
 from core.landings import PROFILES
 from core.assets import ASSETS_DIR
 from core.previews import PREVIEW_DIR
-from judge import semantic_check, sections
+from judge import check_deck_request, reconcile_slide_count, semantic_check, sections
 from mcp_client import MCPToolbox
 from core import admin
 from routers import assets as assets_router
@@ -155,11 +155,64 @@ async def extract_company(file: UploadFile):
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post("/api/edit-original")
+async def edit_original(template: UploadFile, mode: str = Form(...),
+                        old: str = Form(""), new: str = Form(""),
+                        page_no: int | None = Form(None), image_no: int | None = Form(None),
+                        replacement: UploadFile | None = File(None)):
+    from core.original import edit_pdf, edit_pptx
+    source = Path(template.filename or "")
+    suffix = source.suffix.lower()
+    if suffix not in (".pdf", ".pptx"):
+        raise HTTPException(400, "Выберите PDF или PPTX.")
+    raw = await template.read()
+    upload = await replacement.read() if replacement else None
+    try:
+        edit = edit_pdf if suffix == ".pdf" else edit_pptx
+        output, count, changed = edit(raw, mode, page_no, old.strip(), new.strip(), upload, image_no)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(400, "Не удалось изменить файл. Проверьте формат исходника и замены.") from exc
+
+    state = core_sessions.ensure()
+    name = "presentation_" + state["id"]
+    title = source.stem.removesuffix(" — правки") + " — правки"
+    if suffix == ".pptx":
+        edited, _ = core_templates.accept_upload_bytes(f"{name}.pptx", output, prefer=False)
+        slides = [{"source_slide": i, "template_fields": {}} for i in range(1, count+1)]
+        decks.sidecar_path(name).write_text(json.dumps({
+            "title": title, "slides": slides, "subtitle": "", "theme": {"template": edited}
+        }, ensure_ascii=False), encoding="utf-8")
+        state.update(presentation=name, chosen_template=edited, chosen_format="presentation",
+                     adaptation={"adapt": True}, adapt_template=edited)
+        core_sessions.save(state)
+    (DATA_DIR / (name + suffix)).write_bytes(output)
+    return dict(name=name, title=title, session_id=state["id"], slides=count, changed=changed,
+                pdf=suffix == ".pdf", file=f"/files/{name}{suffix}")
+
+
+@app.get("/api/original-pdf/{name}/{number}")
+async def original_pdf(name: str, number: int):
+    import fitz
+    path = DATA_DIR / (decks._safe_name(name) + ".pdf")
+    if not path.is_file():
+        raise HTTPException(404, "Документ недоступен.")
+    with fitz.open(path) as doc:
+        if not 1 <= number <= len(doc):
+            raise HTTPException(404, "Нет такой страницы.")
+        page = doc[number-1]
+        scale = 1500 / max(page.rect.width, page.rect.height)
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+        return Response(pix.tobytes("png"), media_type="image/png")
+
+
 @app.post("/api/create-presentation")
 async def create_presentation(brief: str = Form(...), template: UploadFile | None = File(None),
                               adapt: bool = Form(False), logo: UploadFile | None = File(None),
                               old_brand: str = Form(""), new_brand: str = Form(""),
-                              image_names: list[str] | None = Form(None), font_id: str = Form("")):
+                              image_names: list[str] | None = Form(None), font_id: str = Form(""),
+                              compose: bool = Form(False)):
     brief = brief.strip()
     if not brief:
         raise HTTPException(400, "Опишите тему презентации.")
@@ -182,6 +235,25 @@ async def create_presentation(brief: str = Form(...), template: UploadFile | Non
             fonts.font_path(font_id)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+    if compose:
+        from slide_content import from_outline
+        if adapt:
+            raise HTTPException(400, "Выберите сборку по тексту или адаптацию исходного файла.")
+        try:
+            slides = from_outline(brief, attached)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        state = core_sessions.ensure()
+        name = f"presentation_{state['id']}"
+        theme = {"font_id": font_id} if font_id else {}
+        issues = decks.save_edited(name, slides[0]["title"], "", slides, theme, chosen)
+        if issues:
+            raise HTTPException(422, " ".join(issues))
+        state.update(presentation=name, chosen_template=chosen, chosen_format="presentation")
+        core_sessions.save(state)
+        deck = decks.read_presentation(name)
+        return dict(name=name, file=f"/files/{name}.pptx", session_id=state["id"],
+                    slides=len(deck["slides"]), title=deck["title"])
     user_brief = brief
     adaptation = {}
     if adapt:
@@ -223,6 +295,8 @@ async def create_presentation(brief: str = Form(...), template: UploadFile | Non
     deck = decks.read_presentation(name) if (result.get("saved") or {}).get("presentation") == name else None
     if deck is None or not decks.pptx_path(name).is_file():
         if result.get("error"):
+            if result["error"].startswith("Модель исчерпала лимит"):
+                raise HTTPException(429, "Модель исчерпала лимит запросов или баланс. Проверьте тариф или выберите другую модель.")
             raise HTTPException(502, "Сервис генерации не ответил. Повторите попытку через минуту.")
         raise HTTPException(422, "Собрать презентацию не удалось. Попробуйте уточнить тему или сократить исходный текст.")
     return {"name": name, "title": deck["title"], "slides": len(deck["slides"]),
@@ -326,6 +400,10 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         system += f"\nСохрани адаптацию сейчас под именем {create_name}. Используй все исходные слайды и их ID."
     elif create_name:
         system += (f"\nСоздай готовую презентацию сейчас и сохрани её под именем {create_name}. "
+                   "Собери новое содержание. Используй оформление образца без source_slide и template_fields. "
+                   "Не добавляй рамки, заглушки и пустые блоки. Каждый смысловой слайд должен объяснять "
+                   "одну мысль через конкретные действия, факты или разбор примера. Каждой карточке нужны "
+                   "заголовок и пояснение, каждому показателю — единицы и подпись. "
                    "По короткой теме самостоятельно составь план, подбери понятные примеры и вывод. "
                    "Если аудитория и объём не указаны, ориентируйся на широкую аудиторию и 6–10 слайдов. "
                    "Не запрашивай согласование плана. Сохрани числовые данные брифа и не выдумывай статистику.")
@@ -358,6 +436,8 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         selections["save_presentation"].update(state["adaptation"])
     if create_name:
         selections["save_presentation"]["name"] = create_name
+        if not state.get("adaptation"):
+            selections["save_presentation"].update(fresh=True, adapt=False)
         selections["get_presentation"] = {"name": create_name}
     if state.get("font_id"):
         selections["save_presentation"]["font_id"] = state["font_id"]
@@ -392,6 +472,7 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
     # --- семантическая валидация: судья сверяет результат с запросом ---
     validation = {"ok": None, "issues": [], "status": "skipped"}
     async def check_saved(artifact):
+        user_brief = state.get("display_brief") or req.message
         issues = []
         complete = True
         for part in sections(artifact):
@@ -401,6 +482,9 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         verdict = {"issues": list(dict.fromkeys(issues)), "ok": True if complete else None}
         if create_name and state.get("adaptation"):
             verdict["issues"].extend(decks.adaptation_issues(create_name, chosen))
+        elif create_name and (deck := decks.read_presentation(create_name)):
+            verdict["issues"] = reconcile_slide_count(verdict["issues"], user_brief, deck["slides"])
+            verdict["issues"].extend(check_deck_request(user_brief, deck["slides"]))
         old_name = state.get("adaptation", {}).get("old_brand")
         new_name = state.get("adaptation", {}).get("new_brand", "")
         visible = artifact.partition("\n")[2].casefold().replace(new_name.casefold(), "")

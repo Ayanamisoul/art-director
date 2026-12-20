@@ -5,6 +5,46 @@ import textwrap
 from pptx_builder import MAX_BULLETS, MAX_BULLET_LEN, MAX_SUB, MAX_SUB_LEN, MAX_TOTAL_LINES, uses_body
 
 
+def from_outline(text, images=()):
+    """Build slides from an explicit outline, preserving the author's facts."""
+    if len(text) > 60000:
+        raise ValueError("Разделите текст на части до 60 000 символов.")
+    blocks = re.split(r"\n[ \t]*\n+|\n(?=#{1,3} )", text.replace("\r\n", "\n").strip())
+    slides = []
+    for block in blocks:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        heading = re.sub(r"^#{1,3}\s+", "", lines.pop(0))
+        if not slides:
+            cover = {"kind": "title", "title": heading}
+            if len(lines) == 1 and len(lines[0]) <= 90 and len(blocks) > 1:
+                cover["subtitle"] = lines.pop()
+            slides.append(cover)
+            if not lines:
+                continue
+        if not lines:
+            raise ValueError(f"Добавьте текст под заголовком «{heading}». Разделяйте слайды пустой строкой.")
+        slide = {"kind": "content", "title": heading}
+        if len(lines) > 1 and all("|" in line for line in lines):
+            rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines
+                    if not re.fullmatch(r"[-:| ]+", line)]
+            if len(rows) < 2:
+                raise ValueError("Добавьте заголовки колонок и строки с данными.")
+            slide["table"] = {"headers": rows[0], "rows": rows[1:]}
+        else:
+            slide["bullets"] = lines
+        slides.append(slide)
+    if len(slides) < 2:
+        raise ValueError("Введите заголовок, затем с новой строки добавьте текст.")
+    available = [s for s in slides[1:] if "table" not in s]
+    if len(images) > len(available):
+        raise ValueError("Каждому изображению нужен отдельный текстовый слайд. Добавьте разделы или уберите лишние изображения.")
+    for slide, image in zip(available, images):
+        slide["image"] = image
+    return slides
+
+
 def _phrases(text, limit):
     if len(text) <= limit:
         return [text] if text else []

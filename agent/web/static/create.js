@@ -28,9 +28,18 @@ async function showSlide(index) {
   previewNote.textContent = '';
   retryPreview.hidden = true;
   try {
-    const url = await workspace.slideUrl(deck.name, index);
+    const url = deck.pdf ? await workspace.fileUrl('/api/original-pdf/' + deck.name + '/' + index)
+                         : await workspace.slideUrl(deck.name, index);
     if (activeDeck !== deck || deck.index !== index) { URL.revokeObjectURL(url); return; }
     if (slideImage.src.startsWith('blob:')) URL.revokeObjectURL(slideImage.src);
+    slideImage.onload = () => {
+      if (activeDeck === deck && deck.firstPreview) {
+        deck.firstPreview = false;
+        if (document.activeElement === document.getElementById('result-title')) {
+          result.scrollIntoView({block: 'start'});
+        }
+      }
+    };
     slideImage.src = url;
   } catch { if (activeDeck === deck) slideImage.onerror(); }
 }
@@ -45,7 +54,7 @@ viewer.addEventListener('keydown', event => {
 });
 slideImage.onerror = () => {
   slideImage.hidden = true;
-  previewNote.textContent = 'Не удалось загрузить изображение слайда. Файл PowerPoint доступен ниже.';
+  previewNote.textContent = 'Не удалось загрузить изображение слайда. Файл доступен ниже.';
   retryPreview.hidden = false;
 };
 
@@ -54,7 +63,7 @@ async function loadPreview(deck) {
   retryPreview.hidden = true;
   previewNote.textContent = 'Открываем слайды…';
   try {
-    const info = await workspace.previews(deck.name);
+    const info = deck.pdf ? {ready: true, count: deck.pages} : await workspace.previews(deck.name);
     if (activeDeck !== deck) return;
     if (!info.ready || !info.count) throw new Error();
     document.querySelector('#issues .layout-warning')?.remove();
@@ -90,17 +99,107 @@ function report(message, error = false) {
   statusLine.classList.toggle('error', error);
 }
 
+const compose = document.getElementById('compose');
+const promptExample = brief.placeholder;
+compose.onchange = () => {
+  document.getElementById('outline-hint').hidden = !compose.checked;
+  useSample.hidden = compose.checked;
+  document.querySelector('label[for="brief"]').textContent = compose.checked ? 'Текст по слайдам' : 'О чём презентация?';
+  brief.placeholder = compose.checked ? 'Название презентации\n\nЗаголовок слайда\nПервый тезис\nВторой тезис' : promptExample;
+  brief.rows = compose.checked ? 10 : 5;
+  document.querySelector('.company').hidden = compose.checked;
+  document.getElementById('adapt-options').hidden = compose.checked || !/\.pptx$/i.test(template.files[0]?.name);
+  if (compose.checked) {
+    adapt.checked = false;
+    adapt.onchange();
+  }
+};
+const operation = document.getElementById('operation');
+const pageNumber = document.getElementById('page-number');
+const pictureNumber = document.getElementById('picture-number');
+const replacement = document.getElementById('replacement-file');
+const originalText = document.getElementById('original-text');
+const replacementText = document.getElementById('replacement-text');
+
+function updateOperation() {
+  const mode = operation.value;
+  useSample.hidden = !!mode || compose.checked;
+  document.getElementById('composition').hidden = compose.disabled = !!mode;
+  const exact = document.getElementById('exact');
+  const generate = document.getElementById('generation-options');
+  generate.hidden = generate.disabled = brief.hidden = brief.disabled = !!mode;
+  document.querySelector('label[for="brief"]').hidden = !!mode;
+  exact.hidden = exact.disabled = !mode;
+  document.getElementById('exact-text').hidden = mode !== 'text';
+  document.getElementById('all-pages').hidden = mode !== 'text';
+  originalText.required = replacementText.required = mode === 'text';
+  pageNumber.required = mode !== 'text';
+  pictureNumber.disabled = document.getElementById('picture-field').hidden = mode !== 'image';
+  replacement.required = mode === 'image' || mode === 'page';
+  document.getElementById('file-field').hidden = !replacement.required;
+  replacement.accept = '.png,.jpg,.jpeg' + (mode === 'page' ? ',.pdf' : '');
+  document.getElementById('formats').textContent = mode === 'page' ? 'PNG, JPG или одностраничный PDF' : 'PNG или JPG';
+  document.getElementById('submit').firstChild.textContent = mode ? 'Применить правку ' : 'Создать презентацию ';
+  report('');
+}
+operation.onchange = updateOperation;
+
+function suggestOperation() {
+  if (compose.checked || operation.value || !template.files.length || adapt.checked) return false;
+  const text = brief.value.trim();
+  if (!/^(?:пожалуйста,?\s+)?(?:замени|поменяй|измени|удали|убери|обнови|нужно заменить|заменить|удалить)/i.test(text)) return false;
+  const page = text.match(/(?:слайд[ае]?|страниц[аеуы])\s*№?\s*(\d+)/i);
+  const remove = /^(?:пожалуйста,?\s+)?(?:удали(?:ть)?|убери)\s+(?:только\s+)?(?:слайд|страниц[уы])\s*№?\s*\d+/i.test(text);
+  const picture = /(?:скрин|изображени|картинк|логотип|фото)/i.test(text);
+  operation.value = remove ? 'delete' : picture ? 'image' : /^(?:замени|поменяй)\s+слайд\s+\d/i.test(text) ? 'page' : 'text';
+  updateOperation();
+  pageNumber.value = page?.[1] || '';
+  if (operation.value === 'text') {
+    originalText.value = replacementText.value = '';
+    const pair = text.replace(/(?:на\s+)?(?:слайд[ае]?|страниц[аеуы])\s*№?\s*\d+[:,]?/i, '')
+      .replace(/[,.\s]+(?:остальное|больше ничего|сохрани|не меняя).*/i, '')
+      .match(/^(?:замени(?:ть)?|поменяй|измени|нужно заменить|обнови)\s+(?:только\s+)?(.+?)\s+на\s+(.+)$/i);
+    const unquote = value => value.trim().replace(/^(?:«(.+)»|"(.+)")$/, '$1$2');
+    if (pair) {
+      originalText.value = unquote(pair[1].replace(/^(?:название компании|компанию|название)\s+/i, ''));
+      replacementText.value = unquote(pair[2].replace(/\.$/, ''));
+      if (/^(название|компанию|название компании|текст|число|цифру)$/i.test(originalText.value)) originalText.value = '';
+    }
+  }
+  report('Проверьте параметры правки и нажмите «Применить правку».');
+  operation.focus();
+  return true;
+}
+
+document.getElementById('continue-edit').onclick = async () => {
+  const download = document.getElementById('download');
+  const transfer = new DataTransfer();
+  try {
+    transfer.items.add(new File([await workspace.file(activeDeck.file)], download.download));
+    template.files = transfer.files;
+    updateFile();
+    operation.value = 'text';
+    updateOperation();
+    operation.focus();
+    operation.scrollIntoView({block: 'center'});
+  } catch (error) { report(error.message, true); }
+};
+
 function updateFile() {
   const file = template.files[0];
   document.querySelector('#filename').textContent = file ? file.name : 'Выберите или перетащите файл';
   remove.hidden = !file;
   const canAdapt = file && /\.pptx$/i.test(file.name);
-  document.getElementById('adapt-options').hidden = !canAdapt;
+  document.getElementById('adapt-options').hidden = compose.checked || !canAdapt;
   if (!canAdapt) {
     document.getElementById('adapt').checked = false;
     document.getElementById('brand-fields').hidden = true;
   }
   const invalid = file && !/\.(pptx|pdf)$/i.test(file.name);
+  document.getElementById('source-options').hidden = !file || !!invalid;
+  operation.value = pageNumber.value = pictureNumber.value = replacement.value = '';
+  originalText.value = replacementText.value = '';
+  updateOperation();
   template.setCustomValidity(invalid ? 'Выберите файл PowerPoint (.pptx) или PDF.' : '');
   report(template.validationMessage, !!invalid);
 }
@@ -208,7 +307,9 @@ for (const event of ['drop', 'dragleave']) imageDrop.addEventListener(event, () 
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (fields.disabled) return;
-  if (!brief.value.trim()) {
+  if (suggestOperation()) return;
+  const mode = operation.value;
+  if (!mode && !brief.value.trim()) {
     brief.setCustomValidity('Введите тему или исходный текст.');
     brief.reportValidity();
     return;
@@ -216,31 +317,41 @@ form.addEventListener('submit', async event => {
   const data = new FormData(form);
   if (!template.files.length) data.delete('template');
   if (!adapt.checked || !document.getElementById('logo').files.length) data.delete('logo');
+  if (mode) {
+    data.set('mode', mode);
+    if (pageNumber.value) data.set('page_no', pageNumber.value);
+    if (mode === 'text') {
+      data.set('old', originalText.value);
+      data.set('new', replacementText.value);
+    }
+    if (mode === 'image' && pictureNumber.value) data.set('image_no', pictureNumber.value);
+    if (replacement.required) data.set('replacement', replacement.files[0]);
+  }
   fields.disabled = true;
   form.setAttribute('aria-busy', 'true');
   useSample.disabled = true;
-  report('Готовим слайды и проверяем содержание. Это может занять несколько минут.');
+  report(mode ? 'Вносим правку в исходный файл…' : compose.checked ? 'Собираем слайды из вашего текста…' : 'Готовим слайды и проверяем содержание. Это может занять несколько минут.');
   try {
-    if (fontFile.files.length) {
+    if (!mode && fontFile.files.length) {
       report('Проверяем шрифт…');
       const font = await uploadFont(fontFile.files[0]);
       data.set('font_id', font.id);
       report('Готовим слайды со шрифтом ' + font.family + '…');
     }
-    if (attachedImages.size) {
+    if (!mode && attachedImages.size) {
       report('Загружаем изображения…');
       const names = await uploadImages();
       for (const name of names) data.append('image_names', name);
-      data.set('brief', brief.value.trim() + '\n\nРазмести на слайдах прикреплённые изображения. '
+      if (!compose.checked) data.set('brief', brief.value.trim() + '\n\nРазмести на слайдах прикреплённые изображения. '
         + 'Используй эти точные имена файлов в поле image:\n' + names.join('\n'));
       report('Готовим слайды с вашими изображениями…');
     }
     const company = document.getElementById('company').files[0];
-    if (company) {
+    if (!mode && !compose.checked && company) {
       report('Читаем данные компании…');
       data.set('brief', data.get('brief') + '\n\nДанные компании:\n' + await workspace.companyText(company));
     }
-    const response = await workspace.fetch(form.action, {method: 'POST', body: data}, report);
+    const response = await workspace.fetch(mode ? '/api/edit-original' : form.action, {method: 'POST', body: data}, report);
     const answer = await response.json().catch(() => ({}));
     if (!response.ok || !answer.file) throw new Error(typeof answer.detail === 'string' ? answer.detail : 'Не удалось собрать презентацию.');
     await showResult(answer);
@@ -261,7 +372,9 @@ async function showResult(answer) {
   const download = document.querySelector('#download');
   if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
   download.href = await workspace.fileUrl(answer.file);
-  download.download = (answer.title || 'Презентация') + '.pptx';
+  download.download = (answer.title || 'Презентация') + (answer.pdf ? '.pdf' : '.pptx');
+  download.textContent = answer.pdf ? 'Скачать PDF' : 'Скачать PowerPoint';
+  for (const id of ['pdf', 'edit', 'chat']) document.getElementById(id).hidden = !!answer.pdf;
   document.querySelector('#result-title').textContent = answer.title;
   document.querySelector('#count').textContent = 'Слайдов: ' + answer.slides;
   document.querySelector('#edit').href = '/editor/' + encodeURIComponent(answer.name);
@@ -278,10 +391,15 @@ async function showResult(answer) {
     answer.validation?.status === 'unavailable' ? 'Файл готов. Автоматическая проверка содержания недоступна.' : 'Презентация готова.');
   result.hidden = false;
   document.querySelector('#sample').hidden = true;
-  activeDeck = {name: answer.name, pages: 0, index: 1, version: ''};
+  if (answer.changed) {
+    report('Правка применена. Номера в исходнике — ' + answer.changed.join(', ') + '.'
+      + (answer.pdf ? ' Скачайте PDF до закрытия вкладки.' : ''));
+  }
+  activeDeck = {name: answer.name, file: answer.file, pdf: answer.pdf, pages: answer.slides,
+                index: answer.changed?.[0] || 1, firstPreview: true, version: ''};
   loadPreview(activeDeck);
   document.querySelector('#result-title').focus({preventScroll: true});
-  result.scrollIntoView({block: 'nearest'});
+  result.scrollIntoView({block: 'start'});
 }
 
 const library = document.getElementById('library');

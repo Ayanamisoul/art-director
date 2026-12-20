@@ -59,10 +59,11 @@ MAX_TOTAL_LINES = 8    # строк на слайде (пункты + подпу
 # Модели часто используют свои имена полей — принимаем синонимы.
 _KIND_ALIASES = {
     "text": "content", "bullets": "content", "list": "content",
+    "table": "content", "cards": "content", "stats": "content", "image": "content",
     "cover": "title", "intro": "title",
     "end": "closing", "final": "closing", "contacts": "closing",
 }
-_BULLET_ALIASES = ("bullets", "content", "points", "items", "text")
+_BULLET_ALIASES = ("bullets", "content", "points", "items", "text", "body", "description")
 
 
 def _plain_bullets(bullets) -> list:
@@ -121,15 +122,19 @@ def normalize_slide(slide: dict) -> dict:
     # («1.», «•», «-»), в т.ч. внутри уже разбитых пунктов ("пункт\n2. пункт")
     strip_re = re.compile(r"^\s*(?:\d+[.)]|[-•*–])\s+")
     def clean(value):
-        return _no_emoji(strip_re.sub("", str(value).strip())).strip()
+        text = _no_emoji(strip_re.sub("", str(value if value is not None else "").strip())).strip()
+        return "" if text.casefold() in {"...", "…", "tbd", "lorem ipsum", "текст слайда", "вставьте текст"} else text
 
     items = []
     for item in bullets or []:
         if isinstance(item, dict):
-            heading = clean(item.get("text") or item.get("title") or "")
+            heading = clean(item.get("title") or item.get("text") or "")
             subs = item.get("sub") or item.get("items") or []
+            detail = (item.get("text") if item.get("title") else "") or item.get("body") or item.get("description")
             if isinstance(subs, str):
                 subs = subs.splitlines()
+            if detail and clean(detail) != heading:
+                subs = [detail, *subs]
             subpoints = [v for x in subs if (v := clean(x))]
             if heading:
                 items.append({"text": heading, "sub": subpoints})
@@ -155,20 +160,26 @@ def normalize_slide(slide: dict) -> dict:
             raw = st.get("value")
             if raw is None or raw == "":
                 raw = st.get("number")
-            value = _no_emoji(str(raw)) if raw is not None else ""
-            caption = _no_emoji(str(st.get("caption") or st.get("label") or ""))
-            if value:
-                stats.append({"value": value, "caption": caption})
+            value = clean(raw)
+            caption = clean(st.get("caption") or st.get("label") or st.get("description") or st.get("title"))
+            if not value or not caption:
+                raise ValueError(f"«{s['title']}». Для каждого показателя укажите значение и подпись.")
+            stats.append({"value": value, "caption": caption})
     s["stats"] = stats
     cards = []
     for c in s.get("cards") or []:
         if isinstance(c, dict):
-            title = _no_emoji(str(c.get("title") or ""))
-            text = _no_emoji(str(c.get("text") or c.get("body") or ""))
-            if title or text:
+            title = clean(c.get("title") or c.get("heading"))
+            detail = c.get("text") or c.get("body") or c.get("description") or c.get("content") or c.get("items")
+            text = " ".join(clean(x) for x in detail).strip() if isinstance(detail, list) else clean(detail)
+            if not text or text.casefold() == title.casefold():
+                raise ValueError(f"«{s['title']}». Заполните блок «{title}» объяснением или примером.")
+            if title:
                 cards.append({"title": title, "text": text})
+            else:
+                items.append(text)
     s["cards"] = cards
-    s["frame"] = bool(s.get("frame"))
+    s.pop("frame", None)
     fs = s.get("font_size") or s.get("body_size") or s.get("font")
     try:
         s["font_size"] = min(40, max(24, int(fs)))
@@ -448,8 +459,6 @@ def _emit_slides(prs, data, t, title_layout, content_layout, section_layout,
                 _add_title_underline(slide, title, accent)
             body = slide.shapes.add_textbox(int(sw*.065), int(sh*.26), int(sw*.87), int(sh*.65))
             _native_content(slide, prs, body, sd, t, markers=True)
-            if sd.get("frame"):
-                _add_frame(slide, prs, int(sw*.025), int(sh*.025), int(sw*.95), int(sh*.95), accent)
 
 
 # ---------- сборка «по скелету» шаблона ----------
@@ -516,11 +525,23 @@ def _build_on_skeleton(prs, data: dict, t: dict,
         "closing": [slides[-1]],
         "content": slides[1:-1] or [slides[-1]],
     }
-    modes: dict[int, str] = {}
-    for pool in pools.values():
-        for s in pool:
-            modes[id(s)] = "ph" if _slide_role(s) else "ff"
+    # A screenshot, divider or footer cannot serve as the next content page.
+    def usable(s):
+        fields = [ph for ph in s.placeholders if ph.has_text_frame and
+                  ph.placeholder_format.type in (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT)]
+        if not fields and not _slide_role(s):
+            fields = _text_shapes(s)[1:]
+        return any((f.width or 0) >= .22*prs.slide_width and (f.height or 0) >= .12*prs.slide_height
+                   and 0 <= (f.top or 0) <= .78*prs.slide_height for f in fields)
 
+    middle = pools["content"]
+    pools["content"] = ([s for s in middle if usable(s)] or [s for s in slides if usable(s)]
+                        or [s for s in middle if _slide_role(s) or _text_shapes(s)] or middle)
+    modes: dict[int, str] = {}
+    for s in slides:
+        modes[id(s)] = "ph" if _slide_role(s) else "ff"
+
+    content_index = 0
     used: set[int] = set()
     ordered: list = []
 
@@ -534,8 +555,10 @@ def _build_on_skeleton(prs, data: dict, t: dict,
                 raise ValueError(f"Исходный слайд {index} отсутствует в шаблоне ({len(slides)} слайдов)")
             source = slides[index - 1]
         else:  # content и section — средние листы
-            pool = pools.get(kind, pools["content"])
-            source = next((s for s in pool if id(s) not in used), pool[-1])
+            pool = pools["content"] if uses_body(sd) else pools.get(kind, pools["content"])
+            source = pool[content_index % len(pool)]
+            if pool is pools["content"]:
+                content_index += 1
         base = _duplicate_slide(prs, source) if id(source) in used else source
         modes[id(base)] = modes[id(source)]
         used.add(id(base))
@@ -555,7 +578,7 @@ def _build_on_skeleton(prs, data: dict, t: dict,
                 lines = value.replace("\r\n", "\n").split("\n")
                 if sh.text != "\n".join(lines):
                     with fitting_slide(index):
-                        _set_shape_lines(sh, lines)
+                        _set_shape_lines(sh, lines, keep_runs=True)
                         from slide_layout import track_text
                         track_text(sh, minimum=None)
             continue
@@ -563,6 +586,11 @@ def _build_on_skeleton(prs, data: dict, t: dict,
             kind = sd.get("kind", "content")
             logo = (logo_title if kind == "title"
                     else logo_last if kind == "closing" else logo_content)
+            _clean_source(base, prs, sd)
+            for ph in base.placeholders:
+                if ph.placeholder_format.type == PP_PLACEHOLDER.SLIDE_NUMBER and ph.has_text_frame:
+                    for field in ph._element.xpath(".//a:fld/a:t"):
+                        field.text = str(index+1)
             if modes[id(base)] == "ph":
                 _retext_slide(prs, base, sd, slide_theme(base, t), logo=logo)
             else:
@@ -692,11 +720,84 @@ def uses_body(slide):
         slide.get(key) for key in ("bullets", "stats", "cards", "image", "table"))
 
 
+def _clean_source(slide, prs, sd):
+    """Remove old data and vacant panels only when composing a new topic."""
+    sw, sh = prs.slide_width, prs.slide_height
+    for shape in list(slide.shapes):
+        if shape.has_table or shape.has_chart:
+            _remove_shape(shape)
+            continue
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            if any(field.text.strip() for field in template_text_shapes(shape.shapes)):
+                _remove_shape(shape)
+            continue
+        if shape.is_placeholder and shape.has_text_frame:
+            continue
+        w, h = (shape.width or 0)/sw, (shape.height or 0)/sh
+        if shape._element.tag == qn("p:pic") and w*h >= .10 and w*h < .86 and uses_body(sd):
+            _remove_shape(shape)
+        elif (shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and not shape.text.strip()
+              and .14 < w < .96 and .1 < h < .83 and (shape.top or 0) > .12*sh
+              and shape._element.xpath('./p:spPr/a:prstGeom[@prst="rect" or @prst="roundRect"]')):
+            _remove_shape(shape)
+
+
+def _fill_columns(slide, prs, fields, sd, theme):
+    """Reuse aligned columns only when each can receive a complete section."""
+    cards = sd.get("cards") or []
+    if (len(fields) < 2 or len(fields) != len(cards)
+            or any(sd.get(key) for key in ("bullets", "image", "table", "stats"))):
+        return False
+    if not all((box.height or 0) > .20*prs.slide_height and (box.width or 0) > .16*prs.slide_width
+               and (box.top or 0) + box.height <= prs.slide_height for box in fields):
+        return False
+    columns = sorted(fields, key=lambda field: field.left)
+    if any(a.left + a.width > b.left or abs(a.top-b.top) > .06*prs.slide_height
+           for a, b in zip(columns, columns[1:])):
+        return False
+    for field, card in zip(columns, cards):
+        style = slide_theme(slide, theme, field)
+        lines = [(card["title"], 0), (card["text"], 0)]
+        _fill_native_body(field, lines, style, sd, False)
+        for run in field.text_frame.paragraphs[0].runs:
+            run.font.bold = True
+    return True
+
+
+def _body_slot(slide, prs, title, fields):
+    """Use the combined writable area of a multi-column layout."""
+    sw, sh = prs.slide_width, prs.slide_height
+    candidates = []
+    for field in fields:
+        if ((field.width or 0) < .12*sw or (field.height or 0) < .05*sh
+                or (field.top or 0) > .84*sh or (field.left or 0) > .87*sw
+                or (title is not None and (field.top or 0) < (title.top or 0))):
+            _remove_shape(field)
+        else:
+            candidates.append(field)
+    if not candidates:
+        return _body_below_title(slide, prs, title)
+    body = candidates[0]
+    if len(candidates) > 1:
+        left, top = min(f.left for f in candidates), min(f.top for f in candidates)
+        right = max(f.left + f.width for f in candidates)
+        bottom = max(f.top + f.height for f in candidates)
+        body.left, body.top = left, top
+        body.width, body.height = right-left, bottom-top
+        for extra in candidates[1:]:
+            _remove_shape(extra)
+    if body.width < .62*sw and body.left < .25*sw:
+        body.width = int(.93*sw)-body.left
+    if not body.is_placeholder and body.height < .30*sh and body.top < .62*sh:
+        body.height = int(.90*sh)-body.top
+    return body
+
+
 def _retext_slide(prs, slide, sd: dict, t: dict, logo=None) -> None:
     kind = "content" if uses_body(sd) else sd.get("kind", "content")
     title = None
     bodies = []
-    for ph in slide.placeholders:
+    for ph in list(slide.placeholders):
         ptype = ph.placeholder_format.type
         if not ph.has_text_frame:
             continue
@@ -704,30 +805,35 @@ def _retext_slide(prs, slide, sd: dict, t: dict, logo=None) -> None:
             _set_shape_lines(ph, [sd.get("title", "")])
             title = ph
         elif ptype == PP_PLACEHOLDER.SUBTITLE:
-            _set_shape_lines(ph, [sd.get("subtitle", "")])
+            if sd.get("subtitle"):
+                _set_shape_lines(ph, [sd["subtitle"]])
+            else:
+                _remove_shape(ph)
         elif ptype in (PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.BODY):
             bodies.append(ph)
-    for shape in slide.shapes:
+    for shape in list(slide.shapes):
         if not shape.is_placeholder and shape.has_text_frame and shape.text:
-            _set_shape_lines(shape, [])
+            if kind == "content" and not bodies and (shape.height or 0) > .18*prs.slide_height:
+                bodies.append(shape)
+            else:
+                _remove_shape(shape)
     for sh in _empty_pic_placeholders(slide):
         _remove_shape(sh)
-    for ph in bodies[1:]:
-        _set_shape_lines(ph, [])
     if kind == "content":
-        body = bodies[0] if bodies else _body_below_title(slide, prs, title)
-        _native_content(slide, prs, body, sd, t, logo)
+        if not _fill_columns(slide, prs, bodies, sd, t):
+            body = _body_slot(slide, prs, title, bodies)
+            _native_content(slide, prs, body, sd, t, logo)
         if title is not None and sd.get("underline") and not _has_title_decor(slide, prs):
             _add_title_underline(slide, title, t["accent"])
     elif bodies:
-        _set_shape_lines(bodies[0], [sd.get("subtitle", "")])
-    if title is not None and kind in ("title", "closing", "section"):
+        if sd.get("subtitle"):
+            _set_shape_lines(bodies.pop(0), [sd["subtitle"]])
+        for extra in bodies:
+            _remove_shape(extra)
+    if title is not None:
         _fit_ph_text(prs, title, _ph_font_pt(slide, title), min_pt=24)
     if kind != "content" and _slide_image(sd):
         _add_template_image(slide, prs, _slide_image(sd), avoid=logo)
-    if sd.get("frame"):
-        _add_frame(slide, prs, int(prs.slide_width*.025), int(prs.slide_height*.025),
-                   int(prs.slide_width*.95), int(prs.slide_height*.95), t["accent"])
 
 
 def _retext_freeform(prs, slide, sd: dict, t: dict, logo=None) -> None:
@@ -749,25 +855,24 @@ def _retext_freeform(prs, slide, sd: dict, t: dict, logo=None) -> None:
     if kind != "content" and subtitle and len(slots) == 1:
         title_lines.append(subtitle)
     _set_shape_lines(slots[0], title_lines)
-    for shape in slots[2:]:
-        _set_shape_lines(shape, [])
     if kind == "content":
-        body = slots[1] if len(slots) > 1 else _body_below_title(slide, prs, slots[0])
-        _native_content(slide, prs, body, sd, t, logo)
+        if not _fill_columns(slide, prs, slots[1:], sd, t):
+            body = _body_slot(slide, prs, slots[0], slots[1:])
+            _native_content(slide, prs, body, sd, t, logo)
         if sd.get("underline") and not _has_title_decor(slide, prs):
             _add_title_underline(slide, slots[0], t["accent"])
     else:
-        if len(slots) > 1:
+        if len(slots) > 1 and subtitle:
             _set_shape_lines(slots[1], [subtitle])
-        for box in slots[:2]:
+        keep = 2 if subtitle else 1
+        for extra in slots[keep:]:
+            _remove_shape(extra)
+        for box in slots[:keep]:
             box.text_frame.word_wrap = True
             box.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
             _fit_cover_slot(prs, slide, box)
         if _slide_image(sd):
             _add_template_image(slide, prs, _slide_image(sd), avoid=logo)
-    if sd.get("frame"):
-        _add_frame(slide, prs, int(prs.slide_width*.025), int(prs.slide_height*.025),
-                   int(prs.slide_width*.95), int(prs.slide_height*.95), t["accent"])
 
 
 def _fit_cover_slot(prs, slide, box):
@@ -891,7 +996,7 @@ def _native_content(slide, prs, body, sd, theme, logo=None, markers=False):
     x, y, w, h = _avoid_rect(x, y, right - x, bottom - y, logo)
     if sd.get("table"):
         from slide_table import add_table
-        _set_shape_lines(body, [])
+        _remove_shape(body)
         surface = tint(theme["bg"], theme["accent"])
         add_table(slide, sd["table"], (int(x*sw), int(y*sh), int(w*sw), int(h*sh)),
                   theme["font"], theme["text"], surface, theme["bg"], readable(theme["text"], surface))
@@ -905,13 +1010,13 @@ def _native_content(slide, prs, body, sd, theme, logo=None, markers=False):
         else:
             card_zone = (x, y, w, h)
         _add_cards(slide, prs, cards, theme["accent"], font=theme["font"], zone=card_zone,
-                   bg=theme["bg"], ink=theme["text"], rounded=theme.get("rounded_cards", True))
+                   bg=theme["bg"], ink=theme["text"], surface=markers)
     if lines:
         body.left, body.top = int(sw*x), int(sh*y)
         body.width, body.height = int(sw*w), int(sh*body_h)
         _fill_native_body(body, lines, theme, sd, markers)
     else:
-        _set_shape_lines(body, [])
+        _remove_shape(body)
     if stats:
         _add_stats_row(slide, prs, stats, readable(theme["accent"], theme["bg"], (theme["text"],)),
                        font=theme["font"], avoid=logo, ink=theme["text"])
@@ -937,17 +1042,6 @@ def _fill_native_body(body, lines, theme, sd, markers):
             if markers or ("user_font" in theme and not body.is_placeholder and not run.font.name):
                 run.font.name = font
                 run.font.color.rgb = _rgb(theme["text"])
-
-
-def _add_frame(slide, prs, x, y, w, h, accent):
-    """Тонкая рамка акцентного цвета без заливки."""
-    box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE,
-                                 int(x), int(y), int(w), int(h))
-    box.fill.background()
-    box.line.color.rgb = _rgb(accent)
-    box.line.width = Pt(1.5)
-    box.shadow.inherit = False
-    return box
 
 
 def _add_title_underline(slide, title_shape, accent):
@@ -1003,7 +1097,7 @@ def _add_template_image(slide, prs, image_path, zone=(.56, .25, .39, .68), avoid
                                   int(prs.slide_width*w), int(prs.slide_height*h))
 
 
-def _set_shape_lines(shape, lines: list) -> None:
+def _set_shape_lines(shape, lines: list, *, keep_runs=False) -> None:
     """Replace text in place, keeping paragraph and surviving character styles."""
     frame = shape.text_frame
     if any(lines):
@@ -1027,8 +1121,15 @@ def _set_shape_lines(shape, lines: list) -> None:
             continue
         # Keep the original font/color/hyperlink wherever matching characters
         # survive a replacement, including changes within a multi-style line.
-        if len(runs) == 1:
+        if not keep_runs or len(runs) == 1:
+            # Fragments from unrelated donor words can carry different baselines,
+            # tracking and hyperlinks. Use one style for each new paragraph.
             runs[0].text = text
+            for extra in runs[1:]:
+                para._p.remove(extra._r)
+            if not keep_runs:
+                for link in runs[0]._r.xpath(".//a:hlinkClick"):
+                    link.getparent().remove(link)
         else:
             old = "".join(r.text for r in runs)
             owners = [i for i, r in enumerate(runs) for _ in r.text]
@@ -1219,14 +1320,14 @@ def _avoid_rect(x, y, w, h, logo):
     return max(available, key=lambda rect: rect[2] * rect[3])
 
 
-def _add_cards(slide, prs, cards, accent, font, zone, bg, ink, rounded):
-    """«Окошки»: 2-4 карточки с заголовком и текстом (поле cards)."""
+def _add_cards(slide, prs, cards, accent, font, zone, bg, ink, surface=False):
+    """Разместить сравнение без дополнительного декора поверх шаблона."""
     sw, sh = prs.slide_width, prs.slide_height
     zx, zy, zw, zh = zone
     zone_x, zone_y = int(sw * zx), int(sh * zy)
     zone_w, zone_h = int(sw * zw), int(sh * zh)
     n = min(max(len(cards), 1), 4)
-    cols = 1 if n < 3 and zone_w < zone_h * 1.7 else min(n, 2)
+    cols = 2 if n == 4 else n if zone_w >= zone_h * 1.6 else 1
     rows = (n + cols - 1) // cols
     gap = int(sw * 0.015)
     cw = int((zone_w - gap * (cols - 1)) / cols)
@@ -1237,16 +1338,12 @@ def _add_cards(slide, prs, cards, accent, font, zone, bg, ink, rounded):
     for i, card in enumerate(cards[:4]):
         cx = zone_x + (i % cols) * (cw + gap)
         cy = zone_y + (i // cols) * (ch + gap)
-        form = MSO_SHAPE.ROUNDED_RECTANGLE if rounded else MSO_SHAPE.RECTANGLE
-        box = slide.shapes.add_shape(form, cx, cy, cw, ch)
-        box.fill.solid()
-        box.fill.fore_color.rgb = _rgb(bg)
-        srgb = box.fill.fore_color._xFill.find(qn("a:srgbClr"))
-        alpha = srgb.makeelement(qn("a:alpha"), {"val": "92000"})
-        srgb.append(alpha)
-        box.line.color.rgb = _rgb(accent)
-        box.line.width = Pt(1.25)
-        box.shadow.inherit = False
+        if surface:  # Presentations without a supplied design use a subtle fill, no frame.
+            panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, cx, cy, cw, ch)
+            panel.fill.solid()
+            panel.fill.fore_color.rgb = _rgb(tint(bg, accent))
+            panel.line.fill.background()
+            panel.shadow.inherit = False
         pad_x, pad_y = Inches(.14), Inches(.08)
         if cw <= 2 * pad_x or ch <= 2 * pad_y:
             from slide_layout import SlideFitError

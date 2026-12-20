@@ -54,7 +54,8 @@ def html_to_pdf(name: str) -> str:
 def save_presentation(name: str, title: str, slides: list[dict], subtitle: str = "",
                       accent_color: str = "", template_images: str | None = None,
                       template: str = "", font_id: str = "", adapt: bool = False,
-                      old_brand: str = "", new_brand: str = "", logo: str = "") -> str:
+                      old_brand: str = "", new_brand: str = "", logo: str = "",
+                      fresh: bool = False) -> str:
     """Собрать и сохранить презентацию .pptx (открывается и редактируется в PowerPoint).
     name — короткое имя файла; title/subtitle — заголовок презентации;
     slides — список слайдов, каждый: {"kind": "title|text|section|closing",
@@ -68,10 +69,9 @@ def save_presentation(name: str, title: str, slides: list[dict], subtitle: str =
       Они сохраняются как именованные группы в bullets; при правке редактируй эти группы.
     — вложенность: элемент bullets может быть {"text": "...", "sub": ["...", "..."]};
     — "stats": [{"value": "87%", "caption": "пояснение"}] — 1-3 крупных числа;
-    - cards: [{"title": "...", "text": "..."}] — 2-4 карточки-«окошка»
+    - cards: [{"title": "...", "text": "..."}] — сравнение 2–4 вариантов, каждому нужны заголовок и пояснение.
     - font_size необязателен: обычно сборщик сам выбирает кегль по доступному месту,
       учитывает изображения и переносит переполненный текст на следующие слайды.
-    — "frame": true — рамка вокруг контента (на отдельных слайдах).
     Для самостоятельных пунктов используй bullets.
     Правила: первый слайд kind=title, последний kind=closing; на текстовом слайде
     до 6 пунктов, каждый до 140 символов; один смысловой блок = один слайд,
@@ -88,7 +88,7 @@ def save_presentation(name: str, title: str, slides: list[dict], subtitle: str =
     return decks.agent_save_presentation(name, title, slides, subtitle,
                                          accent_color, template=template, template_images=template_images,
                                          font_id=font_id, adapt=adapt, old_brand=old_brand,
-                                         new_brand=new_brand, logo=logo)
+                                         new_brand=new_brand, logo=logo, fresh=fresh)
 
 
 def get_presentation(name: str) -> str:
