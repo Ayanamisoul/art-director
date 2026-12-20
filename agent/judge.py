@@ -93,7 +93,7 @@ def reconcile_slide_count(issues, brief, slides):
         return issues
     count_only = re.compile(
         r"^(?:(?:количество|число) слайдов (?:не совпадает|не соответствует|отличается)"
-        r"(?: (?:с |от )?(?:запрос\w*|требовани\w*|задани\w*))?(?:\s*\([^)]*\))?"
+        r"(?: (?:с |от )?(?:запрос\w*|требовани\w*|задани\w*|\d+(?: слайд\w*)?))?(?:\s*\([^)]*\))?"
         r"|\d+ слайд\w* вместо (?:запрошенных )?\d+)[.!]?$", re.I)
     return [issue for issue in issues if not count_only.fullmatch(issue.strip())]
 
@@ -107,6 +107,15 @@ def check_deck_request(brief, slides):
         issues.append("Добавьте запрошенную таблицу с заголовками и строками.")
     if count and count != len(slides):
         issues.append(f"Запрошено слайдов — {count}, получилось — {len(slides)}. Проверьте объём.")
+    if "x86" in text or "ассемблер" in text:
+        # A numeric second operand after a register is invalid for unary INC/DEC.
+        bad_unary = re.compile(r"\b(INC|DEC)\s+(?:[RE]?[ABCD]X|[RE]?(?:SI|DI|SP|BP)|R(?:[89]|1[0-5]))"
+                               r"(?:\s*,\s*|\s+)[+-]?\d+\b", re.I)
+        for i, slide in enumerate(slides, 1):
+            visible = json.dumps(slide, ensure_ascii=False)
+            if (bad := bad_unary.search(visible)) and not re.search(r"ошиб|неверн|нельзя", visible, re.I):
+                issues.append(f"Слайд {i}. Проверьте «{bad[0]}». У {bad[1]} один операнд. "
+                              "Укажите начальное значение отдельно и пересчитайте результат.")
     if re.search(r"байт|машинн\w* код|hex|шестнадцатерич", text):
         output = " ".join(json.dumps(slides, ensure_ascii=False).upper().split())
         for literal in re.findall(r"(?<!\w)(?:[0-9A-Fa-f]{2} ){2,}[0-9A-Fa-f]{2}(?!\w)", brief):

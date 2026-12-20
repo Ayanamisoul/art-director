@@ -12,6 +12,16 @@ from core.long_deck import flagged_pages, generate, generation_schema, invalid_f
 
 
 class DeckPlanTests(unittest.TestCase):
+    def test_judge_uses_file_count_and_catches_wrong_operand_count(self):
+        from judge import check_deck_request, reconcile_slide_count
+        brief = "Ассемблер x86-64 на 16 слайдов"
+        slides = [{"bullets": ["INC RAX"]} for _ in range(16)]
+        slides[14] = {"bullets": ["INC RAX 3; DEC RBX 2"]}
+        self.assertIn("Слайд 15", check_deck_request(brief, slides)[0])
+        self.assertEqual(reconcile_slide_count(["Количество слайдов не соответствует 16"], brief, slides), [])
+        slides[14] = {"bullets": ["RAX = 3. После INC RAX получим 4."]}
+        self.assertEqual(check_deck_request(brief, slides), [])
+
     def test_judge_can_address_multiple_slide_numbers_and_require_an_answer(self):
         self.assertEqual(flagged_pages("Слайд 2 и 3. На слайдах 15, 16 проверь 40 рублей.", 16), [1, 2, 14, 15])
         self.assertEqual(schema_for("wide", "Задание для самостоятельного решения")["required"],
