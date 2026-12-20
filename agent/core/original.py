@@ -49,6 +49,65 @@ def _pick(images, number):
     return images[(number or 1) - 1]
 
 
+def parse_edits(request):
+    """Only unambiguous replacements. Never silently discard an unknown clause."""
+    verb = r"(?:замени(?:ть)?|поменяй|обнови|измени|удали(?:ть)?|убери|покажи|поставь)"
+    page = r"(?:на\s+)?(?:слайд[ае]?|страниц[аеуы])\s*№?\s*(\d+)"
+    request = re.sub(r"^(?:пожалуйста[,\s]+)?(?:сделай такую же(?: презентацию)?[,:\s]+)?",
+                     "", request.strip(), flags=re.I)
+    clauses = re.split(r"(?:[;\n]+\s*|[,.]?\s+(?:и\s+)?(?=" + verb + r"\s))", request, flags=re.I)
+    if not 1 <= len(clauses) <= 16:
+        raise ValueError("За один раз можно применить от 1 до 16 правок.")
+    edits = []
+    for clause in clauses:
+        clause = clause.strip(" ,.\t")
+        targets = re.findall(page, clause, re.I)
+        if len(targets) > 1:
+            raise ValueError("Укажите одну страницу в каждой правке.")
+        number = int(targets[0]) if targets else None
+        command = re.sub(r"\s*" + page + r"[:,]?", "", clause, flags=re.I).strip()
+        if number and re.fullmatch(r"удали(?:ть)?|убери", command, re.I):
+            edits.append(("delete", number, "", "", None))
+            continue
+        match = re.fullmatch(verb + r"\s+(?:(?:этот|это|эту|новый|новое)\s+)?"
+                             r"(?:скрин(?:шот)?|изображение|картинку|фото)(?:\s*№?\s*(\d+))?", command, re.I)
+        if match and number and not re.match("удали|убери", command, re.I):
+            edits.append(("image", number, "", "", int(match[1]) if match[1] else None))
+            continue
+        pair = re.fullmatch(r"(?:замени(?:ть)?|поменяй|обнови|измени)\s+(?:название компании\s+|число\s+)?"
+                            r'(«[^»]+»|"[^"]+"|[^\s]+)\s+на\s+(«[^»]+»|"[^"]+"|[^\s]+)', command, re.I)
+        if pair and not re.fullmatch("данные|название|компанию|число|текст", pair[1], re.I):
+            old, new = (v[1:-1] if v.startswith(('«', '"')) else v for v in pair.groups())
+            edits.append(("text", number, old, new, None))
+            continue
+        raise ValueError(f"Уточните правку «{clause[:90]}». Например, «замени 67 на 72 на слайде 7». "
+                         "Фразы из нескольких слов заключите в кавычки. Разделите команды точкой с запятой.")
+    return edits
+
+
+def edit_batch(source, suffix, request, upload=None):
+    edits = parse_edits(request)
+    deleted = [page for mode, page, *_ in edits if mode == "delete"]
+    if len(set(deleted)) != len(deleted) or any(
+            page in deleted for mode, page, *_ in edits if mode != "delete"):
+        raise ValueError("На удаляемом слайде указана ещё одна правка.")
+    if sum(mode == "image" for mode, *_ in edits) != int(bool(upload)):
+        raise ValueError("Для замены одного скриншота прикрепите одно изображение.")
+    edit = edit_pdf if suffix == ".pdf" else edit_pptx
+    changed = set()
+    # Keep every number relative to the original until all replacements succeed.
+    ordered = [e for e in edits if e[0] != "delete"]
+    ordered.extend(("delete", n, "", "", None) for n in sorted(deleted, reverse=True))
+    for mode, page, old, new, image_no in ordered:
+        source, count, touched = edit(source, mode, page, old, new, upload, image_no)
+        if mode == "text" and not set(touched).difference(deleted):
+            raise ValueError("Искомый текст найден только на удаляемых слайдах.")
+        changed.update(touched)
+    first = min(changed.difference(deleted), default=min(changed))
+    preview = min(count, first - sum(n < first for n in deleted))
+    return source, count, sorted(changed), preview
+
+
 def _image(data):
     with Image.open(BytesIO(data)) as original:
         image = ImageOps.exif_transpose(original).convert("RGBA")

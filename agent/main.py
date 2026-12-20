@@ -77,6 +77,8 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                 continue
             if fresh and name == "save_presentation":
                 args = {k: v for k, v in args.items() if k in {"title", "slides", "subtitle"}}
+                from core.blueprint import bind, parse_plan
+                bind(args.get("slides"), parse_plan(messages[0]["content"]))
             if selections and name in selections:
                 args.update(selections[name])
             call["function"]["arguments"] = json.dumps(args, ensure_ascii=False)

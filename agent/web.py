@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 import config  # загружает настройки хоста
 from core import admin
 from llm import complete
+from core.long_deck import PlanError
 from tool_names import BROWSER_TOOLS
 
 ROOT = Path(__file__).resolve().parent
@@ -172,6 +173,8 @@ async def model(call: ModelCall):
     try:
         return await asyncio.to_thread(complete, backend['base_url'], backend['api_key'],
                                        backend['model'], call.messages, tools)
+    except PlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except HTTPError as exc:
         if exc.code == 429:
             raise HTTPException(429, "Модель исчерпала лимит запросов или баланс. Проверьте тариф или выберите другую модель.") from exc

@@ -507,6 +507,8 @@ def render_pdf_template(prs, slides, template, mode, slide_width, plain_bullets,
             kind, image = sd.get("kind", "content"), slide_image(sd)
             if kind == "title":
                 layout = first
+            elif type(sd.get("layout_page")) is int and 1 <= sd["layout_page"] <= len(layouts):
+                layout = layouts[sd["layout_page"]-1]
             elif kind == "closing" and not uses_body(sd):
                 layout = layouts[-1]
             else:

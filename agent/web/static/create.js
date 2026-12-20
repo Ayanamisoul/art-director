@@ -102,6 +102,7 @@ function report(message, error = false) {
 const compose = document.getElementById('compose');
 const promptExample = brief.placeholder;
 compose.onchange = () => {
+  document.getElementById('batch-hint').hidden = compose.checked;
   document.getElementById('outline-hint').hidden = !compose.checked;
   useSample.hidden = compose.checked;
   document.querySelector('label[for="brief"]').textContent = compose.checked ? 'Текст по слайдам' : 'О чём презентация?';
@@ -126,6 +127,7 @@ function updateOperation() {
   useSample.hidden = !!mode || compose.checked;
   document.getElementById('composition').hidden = compose.disabled = !!mode;
   const exact = document.getElementById('exact');
+  document.getElementById('batch-hint').hidden = !!mode || compose.checked;
   const generate = document.getElementById('generation-options');
   generate.hidden = generate.disabled = brief.hidden = brief.disabled = !!mode;
   document.querySelector('label[for="brief"]').hidden = !!mode;
@@ -307,8 +309,13 @@ for (const event of ['drop', 'dragleave']) imageDrop.addEventListener(event, () 
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (fields.disabled) return;
-  if (suggestOperation()) return;
-  const mode = operation.value;
+  const request = brief.value.trim();
+  const commands = request.match(/(?:^|[\s,;])(?:замени(?:ть)?|поменяй|обнови|измени|удали(?:ть)?|убери|покажи|поставь)\s+/gi);
+  const batch = !operation.value && !compose.checked && !adapt.checked && template.files.length &&
+    /^(?:пожалуйста,?\s+)?(?:сделай такую же|замени|поменяй|обнови|измени|удали|убери|(?:покажи|поставь)(?=.*(?:скрин|изображени|картинк|фото)))/i.test(request) &&
+    (commands?.length > 1 || (commands?.length && (attachedImages.size || /сделай такую же/i.test(request))));
+  if (!batch && suggestOperation()) return;
+  const mode = batch ? 'batch' : operation.value;
   if (!mode && !brief.value.trim()) {
     brief.setCustomValidity('Введите тему или исходный текст.');
     brief.reportValidity();
@@ -319,6 +326,11 @@ form.addEventListener('submit', async event => {
   if (!adapt.checked || !document.getElementById('logo').files.length) data.delete('logo');
   if (mode) {
     data.set('mode', mode);
+    if (batch) {
+      if (attachedImages.size > 1) return report('Для одной замены оставьте одно изображение.', true);
+      data.set('actions', request);
+      if (attachedImages.size) data.set('replacement', attachedImages.values().next().value.file);
+    }
     if (pageNumber.value) data.set('page_no', pageNumber.value);
     if (mode === 'text') {
       data.set('old', originalText.value);
@@ -356,7 +368,8 @@ form.addEventListener('submit', async event => {
     if (!response.ok || !answer.file) throw new Error(typeof answer.detail === 'string' ? answer.detail : 'Не удалось собрать презентацию.');
     await showResult(answer);
     if (response.headers.get('x-local-copy') === 'failed') {
-      report('Копия в браузере не сохранена. Скачайте PPTX до закрытия вкладки.', true);
+      report((answer.validation?.issues?.length ? 'Проверьте замечания к слайдам. ' : '')
+        + 'Копия в браузере не сохранена. Скачайте PPTX до закрытия вкладки.', true);
     }
   } catch (error) {
     report(error instanceof TypeError ? 'Не удалось связаться с сайтом. Проверьте соединение и попробуйте снова.' : error.message, true);
@@ -396,7 +409,7 @@ async function showResult(answer) {
       + (answer.pdf ? ' Скачайте PDF до закрытия вкладки.' : ''));
   }
   activeDeck = {name: answer.name, file: answer.file, pdf: answer.pdf, pages: answer.slides,
-                index: answer.changed?.[0] || 1, firstPreview: true, version: ''};
+                index: answer.preview || answer.changed?.[0] || 1, firstPreview: true, version: ''};
   loadPreview(activeDeck);
   document.querySelector('#result-title').focus({preventScroll: true});
   result.scrollIntoView({block: 'start'});

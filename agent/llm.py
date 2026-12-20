@@ -145,6 +145,13 @@ def complete(base_url: str, api_key: str, model: str, messages: list[dict],
               and tools[0]["function"]["name"] == "save_presentation"
               and set(tools[0]["function"].get("parameters", {}).get("properties", {})) == {"title", "slides", "subtitle"})
     if direct:
+        from core.blueprint import parse_plan
+        from core.long_deck import generate
+        plan = parse_plan(messages[0]["content"])
+        if plan:
+            deck = generate(model, messages, plan, timeout)
+            if deck:
+                return _local_call({"content": json.dumps(deck)}, messages)
         payload.update(_local_deck(messages))
     elif tools:
         payload["tools"] = tools

@@ -33,7 +33,9 @@ def judge_messages(user_request: str, artifact_summary: str) -> list[dict]:
     return [
         {"role": "system", "content": load().judge},
         {"role": "user", "content":
-            f"Запрос пользователя:\n{user_request}\n\nРезультат (структура/содержимое):\n{artifact_summary}"},
+            f"Запрос пользователя:\n{user_request}\n\nРезультат (структура/содержимое):\n{artifact_summary}\n"
+            "Замечания по отдельным слайдам начинай со слов «Слайд N», где N — номер слайда. "
+            "Оценивай только то, что видно в переданном содержимом."},
     ]
 
 
@@ -67,7 +69,7 @@ def requested_layout(brief):
     text = brief.casefold()
     table = bool(re.search(r"\b(?:таблицу|таблицей|в таблице|в виде таблицы|таблица)\b", text)
                  and not re.search(r"\b(?:без таблиц|не (?:нужна|добавляй|делай) таблиц)", text))
-    count = re.search(r"(?<![\d–—-])\b(\d{1,2})\s+слайд(?:ов|а)?\b", text)
+    count = re.search(r"(?<![\d–—-])\b(\d{1,2})\s+слайд(?:ов|ах|а)?\b", text)
     if count and not re.search(r"(?:до|от|около|примерно|минимум|максимум|больше|менее)\s+$", text[:count.start()]):
         return int(count[1]), table
     return None, table

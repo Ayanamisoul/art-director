@@ -157,10 +157,11 @@ async def extract_company(file: UploadFile):
 
 @app.post("/api/edit-original")
 async def edit_original(template: UploadFile, mode: str = Form(...),
+                        actions: str = Form(""),
                         old: str = Form(""), new: str = Form(""),
                         page_no: int | None = Form(None), image_no: int | None = Form(None),
                         replacement: UploadFile | None = File(None)):
-    from core.original import edit_pdf, edit_pptx
+    from core.original import edit_batch, edit_pdf, edit_pptx
     source = Path(template.filename or "")
     suffix = source.suffix.lower()
     if suffix not in (".pdf", ".pptx"):
@@ -169,7 +170,11 @@ async def edit_original(template: UploadFile, mode: str = Form(...),
     upload = await replacement.read() if replacement else None
     try:
         edit = edit_pdf if suffix == ".pdf" else edit_pptx
-        output, count, changed = edit(raw, mode, page_no, old.strip(), new.strip(), upload, image_no)
+        if mode == "batch":
+            output, count, changed, preview = edit_batch(raw, suffix, actions, upload)
+        else:
+            output, count, changed = edit(raw, mode, page_no, old.strip(), new.strip(), upload, image_no)
+            preview = min(count, changed[0])
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
@@ -188,7 +193,7 @@ async def edit_original(template: UploadFile, mode: str = Form(...),
                      adaptation={"adapt": True}, adapt_template=edited)
         core_sessions.save(state)
     (DATA_DIR / (name + suffix)).write_bytes(output)
-    return dict(name=name, title=title, session_id=state["id"], slides=count, changed=changed,
+    return dict(name=name, title=title, session_id=state["id"], slides=count, changed=changed, preview=preview,
                 pdf=suffix == ".pdf", file=f"/files/{name}{suffix}")
 
 
@@ -295,6 +300,8 @@ async def create_presentation(brief: str = Form(...), template: UploadFile | Non
     deck = decks.read_presentation(name) if (result.get("saved") or {}).get("presentation") == name else None
     if deck is None or not decks.pptx_path(name).is_file():
         if result.get("error"):
+            if result["error"].startswith(("Модель не предложила", "Модель не смогла уместить")):
+                raise HTTPException(422, result["error"])
             if result["error"].startswith("Модель исчерпала лимит"):
                 raise HTTPException(429, "Модель исчерпала лимит запросов или баланс. Проверьте тариф или выберите другую модель.")
             raise HTTPException(502, "Сервис генерации не ответил. Повторите попытку через минуту.")
@@ -407,6 +414,12 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
                    "По короткой теме самостоятельно составь план, подбери понятные примеры и вывод. "
                    "Если аудитория и объём не указаны, ориентируйся на широкую аудиторию и 6–10 слайдов. "
                    "Не запрашивай согласование плана. Сохрани числовые данные брифа и не выдумывай статистику.")
+    if create_name and not state.get("adaptation") and not state.get("attached_images"):
+        from core.blueprint import make_plan, instruction
+        path = core_templates.template_path(chosen) if chosen and chosen != "__none__" else None
+        plan = make_plan(path, req.message)
+        if plan:
+            system += instruction(plan)
     if state["messages"] and state["messages"][0].get("role") == "system":
         state["messages"][0]["content"] = system
     else:

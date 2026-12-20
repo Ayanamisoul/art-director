@@ -554,6 +554,9 @@ def _build_on_skeleton(prs, data: dict, t: dict,
             if type(index) is not int or not 1 <= index <= len(slides):
                 raise ValueError(f"Исходный слайд {index} отсутствует в шаблоне ({len(slides)} слайдов)")
             source = slides[index - 1]
+        elif (type(sd.get("layout_page")) is int and 1 < sd["layout_page"] < len(slides)
+              and slides[sd["layout_page"]-1] in pools["content"]):
+            source = slides[sd["layout_page"]-1]
         else:  # content и section — средние листы
             pool = pools["content"] if uses_body(sd) else pools.get(kind, pools["content"])
             source = pool[content_index % len(pool)]

@@ -16,7 +16,7 @@ from pptx.util import Inches
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import workspace
 from core import decks, sessions, templates
-from core.original import edit_pdf, edit_pptx
+from core.original import edit_batch, edit_pdf, edit_pptx
 from judge import check_deck_request, period_series, reconcile_slide_count
 from llm import _local_call, _local_deck
 from pptx_builder import build_presentation, normalize_slide
@@ -56,6 +56,26 @@ def pdf():
 
 
 class OriginalTests(unittest.TestCase):
+    def test_batch_uses_original_page_numbers_for_both_formats(self):
+        request = "Сделай такую же, удали слайд 1, замени 67 на 91 на слайде 2 и покажи на слайде 2 этот скрин"
+        out, count, changed, preview = edit_batch(pdf(), ".pdf", request, png("red"))
+        self.assertEqual((count, changed, preview), (1, [1, 2], 1))
+        with fitz.open(stream=out, filetype="pdf") as doc:
+            self.assertIn("91", doc[0].get_text())
+            self.assertIn("167", doc[0].get_text())
+            self.assertEqual(doc[0].get_pixmap().pixel(100, 100), (255, 0, 0))
+        out, count, changed, preview = edit_batch(pptx(), ".pptx", request, png("red"))
+        self.assertEqual((count, changed, preview), (1, [1, 2], 1))
+        slide = Presentation(BytesIO(out)).slides[0]
+        self.assertEqual(slide.shapes[0].shapes[0].text, "Alpha 91 167")
+        self.assertEqual(Image.open(BytesIO(slide.shapes[2].image.blob)).getpixel((0, 0))[:3], (255, 0, 0))
+
+    def test_batch_rejects_conflicts_and_incomplete_instructions(self):
+        for request in ("Удали слайд 1; замени 67 на 91 на слайде 1", "Удали слайд 1, замени данные",
+                        "Удали слайд 1 и удали слайд 1", "Замени 67 на 91; замени скрин на слайде 2"):
+            with self.assertRaises(ValueError):
+                edit_batch(pdf(), ".pdf", request)
+
     def test_scoped_pdf_text_and_other_page_pixels(self):
         raw = pdf()
         out, count, pages = edit_pdf(raw, "text", 2, "67", "91")
