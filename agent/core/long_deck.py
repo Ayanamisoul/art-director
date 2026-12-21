@@ -37,10 +37,15 @@ def line(limit):
     return {"type": "string", "minLength": 1, "maxLength": limit}
 
 
-def generation_schema(value):
-    if isinstance(value, dict):
-        return {k: generation_schema(v) for k, v in value.items() if k != "maxLength"}
-    return value
+def generation_schema(value, *, bounded=False):
+    if not isinstance(value, dict):
+        return value
+    result = {k: generation_schema(v, bounded=bounded) for k, v in value.items() if k != "maxLength"}
+    if bounded and "maxLength" in value:
+        # Keep room to finish the phrase, and prevent repetition from consuming
+        # the entire response budget before the model closes the JSON object.
+        result["maxLength"] = max(80, 2 * value["maxLength"])
+    return result
 
 
 def schema_for(role, title=""):
@@ -53,9 +58,9 @@ def schema_for(role, title=""):
     if role in ("series_chart", "series_table"):
         return obj(metric=line(38))
     if role == "trial_flow":
-        return obj(lead=line(90), prepare=line(95), measure=line(95), compare=line(95))
+        return obj(lead=line(110), prepare=line(125), measure=line(125), compare=line(125))
     if role == "flow":
-        return obj(lead=line(90), steps={"type": "array", "items": obj(title=line(24), text=line(95)),
+        return obj(lead=line(110), steps={"type": "array", "items": obj(title=line(31), text=line(125)),
                                        "minItems": 3, "maxItems": 3})
     if role == "concepts":
         return obj(lead=line(115), items={"type": "array", "items": obj(term=line(28), meaning=line(94)),
@@ -74,6 +79,8 @@ def schema_for(role, title=""):
     if role == "table":
         return obj(table=obj(headers=strings(3), rows={"type": "array", "items": strings(3),
                                                      "minItems": 3, "maxItems": 4}))
+    if role == "safeguards":
+        return obj(risk=line(110), signal=line(110), response=line(120))
     text = line(110 if role == "split" else 130)
     if re.search(r"\b(?:задача|задание|упражнение|самопроверка|практикум)\b", title, re.I):
         return obj(question=text, steps=text, answer=text)
@@ -128,7 +135,7 @@ def statistics_error(entry):
 
 def decision_error(entry, role):
     if role == "decision" and isinstance(entry, dict):
-        if len(entry.get("proposal", "").split()) < 4:
+        if "proposal" in entry and len(entry["proposal"].split()) < 4:
             return "В proposal назови конкретное действие и объект проверки. Напиши полное предложение."
     return ""
 
@@ -173,28 +180,52 @@ def generate(model, messages, plan, timeout):
     def ask(schema, task, seed=42):
         context = [{"role": "system", "content": system},
                    {"role": "user", "content": working_brief + "\n\n" + task}]
-        body = {"model": model, "messages": context, "format": generation_schema(schema), "stream": False,
-                "options": {"seed": seed, "temperature": 0.12, "num_ctx": 8192, "num_predict": 2400}}
-        req = urllib.request.Request("http://127.0.0.1:11434/api/chat", json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return json.loads(json.load(response)["message"]["content"])
+        body = {"model": model, "messages": context, "format": generation_schema(schema, bounded=closed_data),
+                "stream": False, "options": {"seed": seed, "temperature": .32 if seed >= 109 else .12,
+                                              "num_ctx": 8192, "num_predict": 2400}}
+        for attempt in range(2 if closed_data else 1):
+            body["options"]["seed"] = seed + attempt * 19
+            req = urllib.request.Request("http://127.0.0.1:11434/api/chat", json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                raw = json.load(response)["message"]["content"]
+            try:
+                value = json.loads(raw)
+                if isinstance(value, dict):
+                    return value
+            except json.JSONDecodeError:
+                continue
+        raise PlanError("Модель не смогла уместить корректный структурированный ответ.")
 
     def key(i):
         return f"slide_{i+1}"
 
     from core import trace
+    from core.report_text import closed_report
     from judge import period_series
     roles = [slot[0] for slot in plan]
     labs = trace.activities(brief, len(plan))
     series = period_series(brief) if "series_chart" in roles else None
-    closed_data = bool(series and re.search(r"\b(?:других|иных)\s+(?:результатов|данных)\s+нет", brief, re.I))
+    closed_data = closed_report(brief, series)
+    options = ()
+    interval = ""
     if closed_data:
+        from core.report_text import REPORT_SYSTEM, measurement_interval, named_options
+        from prompts import SKILLS
+        options = named_options(brief)
+        interval = measurement_interval(brief)
+        default_base, default_presentation = SKILLS["chat"].split(SKILLS["landing"], 1)
+        configured = admin.load()
+        custom = [part for part in (configured.prompt, *(skill.prompt for skill in
+                    admin.active_skills(configured, "presentation")))
+                  if part and part.strip() not in {default_base.strip(), default_presentation.strip()}]
+        system = "\n\n".join([REPORT_SYSTEM, *custom])
         values = r"[,;]\s+".join(map(re.escape, series[1]))
-        working_brief = re.sub(values, "см. исходные значения в таблице", brief, count=1)
-        system += ("\nРаботаешь с закрытым набором наблюдений. Ни одна новая мера ещё не подтверждена. "
-                   "Числа, таблицы и диаграммы наблюдений заполнит приложение. В пояснениях и заголовках "
-                   "прочих слайдов не указывай проценты, сроки и значения. Различай предложения и наблюдения.")
+        working_brief = re.sub(
+            r"(?:по\s+(?:неделям|дням|месяцам|кварталам)\s*[:—-]?\s*)" + values
+            + r"(?:\s*[%]|\s+(?:минут\w*|секунд\w*|час\w*|руб\w*))?",
+            "показано в таблице", brief, count=1, flags=re.I,
+        )
     slots = [key(i) for i in range(1, len(plan)) if i not in labs]
     previous = [call for turn in messages if turn.get("role") == "assistant"
                 for call in turn.get("tool_calls", []) if call["function"]["name"] == "save_presentation"]
@@ -213,6 +244,15 @@ def generate(model, messages, plan, timeout):
             todo = [i for i in range(1, len(plan)) if f"«{pages[i]['title']}»" in feedback]
         if not todo:
             return {"cover": pages[0], "slides": pages[1:]}
+    elif closed_data:
+        from core.report_text import report_titles
+        cover = ask(obj(title=line(56), subtitle=line(90)),
+                    "Назови тему всего отчёта коротко, в нескольких словах. Дай понятный подзаголовок. "
+                    "Отметь учебный характер, если он указан в запросе.")
+        if re.search(r"учебн\w+\s+сценари", brief, re.I):
+            cover["subtitle"] = "Учебный сценарий"
+        pages = [cover, *[{"title": title} for title in report_titles(roles[1:])]]
+        todo = list(range(1, len(plan)))
     else:
         formats = {"cards2": "сравни два понятия", "cards3": "разбери три случая",
                    "concepts": "выдели три понятия, шага или показателя",
@@ -224,6 +264,9 @@ def generate(model, messages, plan, timeout):
                    "matrix": "сопоставь два решения по одинаковым критериям",
                    "risks": "укажи риски, сигналы для команды и ответные действия",
                    "decision": "обозначь конкретное решение для аудитории и условие продолжения",
+                   "measurement": "объясни метод замера и сопоставимость наблюдений",
+                   "pilot_scope": "укажи, что затронет пробный запуск и что должно остаться прежним",
+                   "safeguards": "покажи, как контролировать побочные эффекты теста",
                    "table": "составь справочную таблицу", "summary": "подведи содержательный итог"}
         hints = ", ".join(f"{i+1} — {formats[role]}" for i, role in enumerate(roles) if role in formats and i not in labs)
         if labs:
@@ -250,7 +293,7 @@ def generate(model, messages, plan, timeout):
                      "Вторая схема показывает порядок запуска, измерения и принятия решения. "
                      "В финале сформулируй решение и условие продолжения эксперимента.")
         outline = ask(obj(cover=obj(title=line(62), subtitle=line(100)), **{k: line(50) for k in slots}), task)
-        limit = 42 if closed_data else 58
+        limit = 58
         for attempt in range(3):
             outline.update({key: clean_title(outline[key]) for key in slots if key in outline})
             conflicts = outline_conflicts(outline, slots, roles, limit)
@@ -268,8 +311,6 @@ def generate(model, messages, plan, timeout):
         outline.update({key: clean_title(outline[key]) for key in slots if key in outline})
         if outline_conflicts(outline, slots, roles, limit):
             raise PlanError("Модель не предложила разные заголовки. Уточните тему.")
-        if closed_data and re.search(r"учебн\w+\s+сценари", brief, re.I):
-            outline["cover"]["subtitle"] = "Учебный сценарий"
         pages = [outline["cover"]] + [{"title": outline.get(key(i), "").strip().rstrip(".")}
                                      for i in range(1, len(plan))]
         todo = list(range(1, len(plan)))
@@ -322,8 +363,22 @@ def generate(model, messages, plan, timeout):
         todo = [i for i in todo if roles[i] not in numeric_roles]
     titles = {key(i): re.sub(r"\s+(?:vs\.?|versus)\s+", " и ", page["title"], flags=re.I)
               for i, page in enumerate(pages)}
-    for start in range(0, len(todo), 3):
-        batch = todo[start:start+3]
+    batches = []
+    pending = []
+    for i in todo:
+        if closed_data and roles[i] in {"matrix", "risks"}:
+            if pending:
+                batches.append(pending)
+                pending = []
+            batches.append([i])
+        else:
+            pending.append(i)
+            if len(pending) == 3:
+                batches.append(pending)
+                pending = []
+    if pending:
+        batches.append(pending)
+    for batch in batches:
         task = ("Этап 2. Напиши только содержание указанных слайдов на русском, JSON. "
                 "Не повторяй заголовки. Каждый слайд самостоятельно объясняет новую мысль. "
                 "Пиши связные полные предложения по 65–110 знаков. В explanation объясни принцип простыми "
@@ -387,46 +442,72 @@ def generate(model, messages, plan, timeout):
         if any("answer" in spec["properties"] for spec in specs.values()):
             task += ("\nВ задаче укажи исходные данные в question, ход решения в steps и точный "
                      "ответ в answer. Проверь, что ответ следует из решения.")
-        result = ask(obj(**specs), task)
-        for attempt in range(3 if closed_data else 2):
-            mismatches = {key(i): trace.theory_error(result[key(i)], i) for i in batch
-                          if labs and key(i) in result}
-            if closed_data:
-                mismatches.update({key(i): (report_error(result[key(i)]) or statistics_error(result[key(i)])
-                                           or decision_error(result[key(i)], roles[i]))
-                                   for i in batch if key(i) in result})
-            retry = {k: spec for k, spec in specs.items() if invalid_fields(result.get(k), spec) or mismatches.get(k)}
-            if not retry:
-                break
-            fix = ("\nПерепиши только эти слайды: " + ", ".join(retry)
-                   + ". Сократи каждую фразу. Строго одна строка на поле. "
-                   "Без листингов, переносов и разметки. Объясни пример словами.")
-            if attempt:
-                fix += " Используй не более семи слов в каждом поле, в таблице не более трёх."
-            fix += " " + " ".join(error for error in mismatches.values() if error)
-            if closed_data:
-                focus = {k: {"тема": titles[k], "формат": roles[int(k.rsplit("_", 1)[1])-1]} for k in retry}
-                retry_task = ("Заполни только эти поля для указанных слайдов: " + json.dumps(focus, ensure_ascii=False)
-                              + ". Объясни прямыми полными фразами. Для плана используй действия в будущем времени. "
-                                "Укажи ответственного и проверяемые условия. Числа и измерения приложение покажет "
-                                "отдельно. Не предсказывай эффект. В тексте ячейки или пункта до восьми слов. "
-                              + " ".join(error for error in mismatches.values() if error))
-            else:
-                retry_task = task + fix
-            result.update(ask(obj(**retry), retry_task, seed=71+attempt))
-        if (invalid_fields(result, obj(**specs))
-                or (labs and any(trace.theory_error(result[key(i)], i) for i in batch))
-                or (closed_data and any(report_error(result[key(i)]) or statistics_error(result[key(i)])
-                                        or decision_error(result[key(i)], roles[i]) for i in batch))):
-            raise PlanError("Модель не смогла уместить корректное пояснение в макете. Уточните тему.")
+        if closed_data:
+            from core.report_text import constrain_options, unsupported_claim, write_batch
+            for i in batch:
+                constrain_options(specs[key(i)], roles[i], options)
+                if roles[i] == "matrix":
+                    specs[key(i)]["properties"]["comparisons"]["maxItems"] = 3
+                if roles[i] == "risks":
+                    specs[key(i)]["properties"]["risks"]["maxItems"] = 3
+                if roles[i] == "trial_flow" and interval:
+                    specs[key(i)] = obj(prepare=line(110), compare=line(110))
+                if roles[i] == "decision":
+                    if options:
+                        del specs[key(i)]["properties"]["proposal"]
+                        specs[key(i)]["required"].remove("proposal")
+                        specs[key(i)]["properties"]["option"] = {"type": "string", "enum": list(options)}
+                        specs[key(i)]["required"].append("option")
+                    target = re.search(
+                        r"\b(?:снижени\w*|сокращени\w*|уменьшени\w*)\s+(?:врем\w*|очеред\w*|ожидан\w*)",
+                        brief, re.I)
+                    if target:
+                        specs[key(i)]["properties"]["direction"]["enum"] = ["lower"]
+
+            def fact_error(value):
+                if re.search(r"\bмедиан", brief, re.I) and re.search(
+                        r"\bсредн(?:ее|его|ем|ий|яя|юю)\s+(?:врем|ожидан|значен)", value, re.I):
+                    return "В исходнике измеряется медиана. Укажи медиану ожидания."
+                return report_error(value) or unsupported_claim(value, brief)
+            result = write_batch(
+                ask, {key(i): (titles[key(i)], roles[i], specs[key(i)]) for i in batch},
+                {k: v for k, v in titles.items() if k != "slide_1"}, feedback, fact_error,
+                lambda value, role: statistics_error(value) or decision_error(value, role), options, brief,
+            )
+        else:
+            result = ask(obj(**specs), task)
+            for attempt in range(2):
+                mismatches = {key(i): trace.theory_error(result[key(i)], i) for i in batch
+                              if labs and key(i) in result}
+                retry = {k: spec for k, spec in specs.items()
+                         if invalid_fields(result.get(k), spec) or mismatches.get(k)}
+                if not retry:
+                    break
+                fix = ("\nПерепиши только эти слайды: " + ", ".join(retry)
+                       + ". Сократи каждую фразу. Строго одна строка на поле. "
+                       "Без листингов, переносов и разметки. Объясни пример словами.")
+                if attempt:
+                    fix += " Используй не более семи слов в каждом поле, в таблице не более трёх."
+                fix += " " + " ".join(error for error in mismatches.values() if error)
+                result.update(ask(obj(**retry), task + fix, seed=71+attempt))
+            if invalid_fields(result, obj(**specs)) or (
+                    labs and any(trace.theory_error(result[key(i)], i) for i in batch)):
+                raise PlanError("Модель не смогла уместить корректное пояснение в макете. Уточните тему.")
         for i in batch:
             entry = result[key(i)]
             if "comparisons" in entry:
                 entry = {"table": {"headers": ["Критерий", entry["option_a"], entry["option_b"]],
                                    "rows": [[row["criterion"], row["a"], row["b"]] for row in entry["comparisons"]]}}
+            elif "risks" in entry and closed_data:
+                entry = {"bullets": [
+                    {"text": row["risk"], "sub": [
+                        row["signal"].rstrip(".") + " → " + row["response"]]}
+                    for row in entry["risks"]]}
             elif "risks" in entry:
                 entry = {"table": {"headers": ["Риск", "Сигнал", "Что делать"],
                                    "rows": [[row["risk"], row["signal"], row["response"]] for row in entry["risks"]]}}
+            elif roles[i] == "safeguards":
+                entry = {"bullets": [entry[label] for label in ("risk", "signal", "response")]}
             elif roles[i] == "decision":
                 baseline = series[1][0] if series else None
                 criteria = {"lower": "Показатель ниже исходного", "higher": "Показатель выше исходного",
@@ -434,15 +515,20 @@ def generate(model, messages, plan, timeout):
                 stops = {"no_progress": "Повторный замер не показывает улучшения.",
                          "inconsistent": "Результат различается в сопоставимых условиях.",
                          "operational_risk": "Новая схема мешает основному процессу."}
-                comparison = f" ({baseline})." if baseline else "."
-                entry = {"bullets": [entry["proposal"]], "stats": [
+                baseline_value = series_values("series_takeaway", {}, series, brief)["stats"][0]["value"] if baseline else ""
+                comparison = f" ({baseline_value})." if baseline_value else "."
+                proposal = (f"Провести пилот для варианта «{entry['option']}»."
+                            if "option" in entry else entry["proposal"])
+                entry = {"bullets": [proposal], "stats": [
                     {"value": "Ответственные", "caption": entry["owner"]},
                     {"value": "Критерий успеха", "caption": criteria[entry["direction"]] + comparison},
                     {"value": "Когда пересмотреть", "caption": stops[entry["stop"]]}]}
             elif roles[i] == "trial_flow":
-                entry = {"bullets": [entry["lead"]], "flow": True, "cards": [
-                    {"title": label, "text": entry[k]} for label, k in
-                    [("Подготовить", "prepare"), ("Измерить", "measure"), ("Оценить", "compare")]]}
+                measure = "Фиксировать время " + interval + "." if interval else entry["measure"]
+                entry = {"bullets": [entry["lead"]] if not closed_data else [], "flow": True, "cards": [
+                    {"title": "Подготовить", "text": entry["prepare"]},
+                    {"title": "Измерить", "text": measure},
+                    {"title": "Оценить", "text": entry["compare"]}]}
             elif "steps" in entry and roles[i] == "flow":
                 lead = entry["lead"].strip().rstrip(".")
                 entry = {"bullets": [lead] if lead.casefold() != titles[key(i)].casefold() else [],
@@ -453,7 +539,7 @@ def generate(model, messages, plan, timeout):
                 entry = {"bullets": [] if canonical(lead) == canonical(titles[key(i)]) else [lead], "stats": [
                     {"value": s["term"], "caption": s["meaning"]} for s in entry["items"]]}
             elif "explanation" in entry:
-                written = [entry[k] for k in ("explanation", "example", "conclusion")]
+                written = [entry[k] for k in ("explanation", "example", "conclusion") if k in entry]
                 title_words = re.sub(r"\W+", "", titles[key(i)].casefold())
                 entry = {"bullets": [value for value in dict.fromkeys(written)
                                      if re.sub(r"\W+", "", value.casefold()) != title_words]}

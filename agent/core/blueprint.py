@@ -96,6 +96,12 @@ def make_plan(path, brief):
                 role = "series_table" if table else "concepts"
             elif rich_report and i == 3:
                 role = "series_takeaway"
+            elif rich_report and i == 5:
+                role = "measurement"
+            elif rich_report and i == 8:
+                role = "pilot_scope"
+            elif rich_report and i == 10:
+                role = "safeguards"
             elif process and i in (4, 9):
                 role = "trial_flow" if rich_report and i == 9 else "flow"
             elif rich_report and i == 6 and re.search(r"\b(?:сравн|сопостав)", brief, re.I):
@@ -124,6 +130,7 @@ def instruction(plan):
             "flow — последовательно связанные этапы процесса, trial_flow — порядок проверки решения, "
             "matrix — сравнение по критериям, "
             "risks — таблица рисков и мер, decision — решение, ответственный и критерии проверки, "
+            "measurement — измерение эффекта, pilot_scope — границы пилота, safeguards — контроль побочных эффектов, "
             "concepts — тезис и несколько самостоятельных "
             "пояснений с короткими заголовками или значениями (поле stats), "
             "summary — содержательный итог. Номера страниц не выводи в тексте."
@@ -139,7 +146,7 @@ def parse_plan(system):
             isinstance(slot, list) and len(slot) == 2 and
             slot[0] in ("cover", "split", "wide", "cards2", "cards3", "table", "summary", "concepts", "plot",
                         "flow", "trial_flow", "series_chart", "series_table", "series_takeaway",
-                        "matrix", "risks", "decision")
+                        "matrix", "risks", "decision", "measurement", "pilot_scope", "safeguards")
             and type(slot[1]) is int for slot in plan):
             return plan
     except ValueError:

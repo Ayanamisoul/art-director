@@ -383,7 +383,8 @@ async def chat_endpoint(req: ChatRequest):
 async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
     from core.trace import activities
     from core.blueprint import parse_plan
-    from judge import check_cited_issues
+    from judge import check_cited_issues, period_series
+    from core.report_text import closed_report
     fmt = state.get("chosen_format") if req.output_format is None else req.output_format
     chosen = state.get("chosen_template", "") if req.template is None else req.template
     profile = state.get("chosen_landing_profile", "") if req.landing_profile is None else req.landing_profile
@@ -509,9 +510,18 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
                                  "презентации для начинающих. Отметь конкретные фактические ошибки. "
                                  "Начни каждое замечание со слов «Слайд N» и приведи цитату. "
                                  "Полнота материала оценивается отдельно.")
+        report_review = bool(create_name and not state.get("adaptation")
+                             and any(role == "series_chart" for role, _ in parse_plan(system))
+                             and closed_report(user_brief, period_series(user_brief)))
+        if report_review:
+            judge_request = ("Сверь утверждения с исходным брифом ниже. Проверь, что предложения "
+                             "обозначены как будущие меры, а выводы из замеров соответствуют данным. "
+                             "Отмечай только конкретные неверные утверждения. Начни замечание со слов "
+                             "«Слайд N» и приведи точную цитату. Форматы и полноту проверяет программа.\n"
+                             + user_brief)
         for part in sections(visible):
             check = await check_semantics(backend, judge_request, part)
-            if visible != artifact:
+            if visible != artifact or report_review:
                 check = check_cited_issues(check, part)
             complete = complete and check["ok"] is not None
             issues.extend(check["issues"])

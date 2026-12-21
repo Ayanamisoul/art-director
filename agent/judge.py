@@ -135,7 +135,12 @@ def check_deck_request(brief, slides):
                 issues.append(f"В слайдах отсутствует последовательность байтов {literal}.")
     series = period_series(brief) if table else None
     if series:
+        from core.blueprint import wants_chart
         _, values = series
+        if wants_chart(brief) and not any(
+                slide.get("chart") and [row[1] for row in slide.get("table", {}).get("rows", [])] == values
+                for slide in slides):
+            issues.append("Добавьте диаграмму с исходными значениями по порядку.")
         data = [s["table"]["rows"] for s in slides if s.get("table")]
         if not any([row[col] for row in rows][:len(values)] == values
                    for rows in data if rows for col in range(len(rows[0]))):

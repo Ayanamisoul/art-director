@@ -9,7 +9,8 @@ from pptx.util import Inches
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from core.blueprint import make_plan
-from core.long_deck import report_error, series_values, statistics_error
+from core.long_deck import report_error, schema_for, series_values, statistics_error
+from core.report_text import align_metric, measurement_interval, named_options, report_titles, write_batch
 from judge import period_series
 from pptx_builder import build_presentation
 
@@ -19,6 +20,101 @@ BRIEF = ("Подготовь 14 слайдов. Медианное ожидан�
 
 
 class ReportExhibits(unittest.TestCase):
+    def test_long_report_titles_preserve_purpose_and_do_not_repeat(self):
+        roles = [role for role, _ in make_plan(None, BRIEF)][1:]
+        titles = report_titles(roles)
+        self.assertEqual(len(set(titles)), 13)
+        self.assertTrue(all(len(title) <= 42 for title in titles))
+        self.assertEqual(titles[roles.index("risks")], "Риски и ответные меры")
+        self.assertIn("Порядок проверки гипотезы", titles)
+
+    def test_repairs_the_invalid_caption_and_keeps_good_stages(self):
+        requests = []
+        initial = {"lead": "Обслуживание начинается у кассы.", "steps": [
+            {"title": "Заказ", "text": "Посетитель выбирает блюда из меню."},
+            {"title": "Подготовка", "text": "Новая линия сократила ожидание на 20%."},
+            {"title": "Выдача", "text": "Сотрудник сверяет заказ с чеком."}]}
+
+        def ask(schema, prompt, seed=42):
+            requests.append(schema["required"])
+            if len(requests) == 1:
+                return {"slide_6": initial}
+            return {"text": "Кухня собирает блюда по номеру заказа."}
+
+        result = write_batch(ask, {"slide_6": ("Путь заказа", "flow", schema_for("flow"))},
+                             {}, "", report_error, lambda value, role: "")
+        self.assertEqual(requests, [["slide_6"], ["text"]])
+        self.assertEqual(result["slide_6"]["steps"][0], initial["steps"][0])
+        self.assertEqual(result["slide_6"]["steps"][2], initial["steps"][2])
+        self.assertEqual(result["slide_6"]["steps"][1]["text"], "Кухня собирает блюда по номеру заказа.")
+        self.assertIn("20%", initial["steps"][1]["text"])
+
+    def test_repair_does_not_publish_editor_instructions(self):
+        requests = []
+        slide = {"explanation": "Пробы проводят в сравнимые часы.",
+                 "example": "Добавь конкретное действие или условие. Избегай словосочетаний без пояснения.",
+                 "conclusion": "Затем сопоставляют результаты двух режимов."}
+
+        def ask(schema, prompt, seed=42):
+            requests.append(prompt)
+            if len(requests) == 1:
+                return {"slide_7": slide}
+            self.assertNotIn(slide["example"], prompt)
+            return {"example": "Наблюдатель записывает время входа в очередь."}
+
+        result = write_batch(ask, {"slide_7": ("Метод замера", "measurement", schema_for("measurement"))},
+                             {}, "", report_error, lambda value, role: "")
+        self.assertEqual(result["slide_7"]["example"], "Наблюдатель записывает время входа в очередь.")
+        self.assertEqual(len(requests), 2)
+
+    def test_use_the_report_statistic_when_describing_measurement(self):
+        text = "Сравнение среднего времени ожидания для обоих вариантов."
+        self.assertEqual(align_metric(text, BRIEF),
+                         "Сравнение медианного времени ожидания для обоих вариантов.")
+        self.assertEqual(align_metric(text, "Метод замеров выбирает команда."), text)
+
+    def test_explicit_measurement_interval_is_preserved(self):
+        self.assertEqual(measurement_interval(
+            "Опиши порядок замера ожидания от входа в очередь до получения блюда, роли кассира."),
+            "от входа в очередь до получения блюда")
+        self.assertEqual(measurement_interval("Запланируй пилот от начала до конца."), "")
+
+    def test_risk_repair_keeps_the_risk_and_requests_signal_and_action(self):
+        requests = []
+        slide = {"risk": "Перегружена зона выдачи", "signal": "Перегружена зона выдачи",
+                 "response": "Перегружена зона выдачи"}
+
+        def ask(schema, prompt, seed=42):
+            requests.append(schema["required"])
+            if len(requests) == 1:
+                return {"slide_12": slide}
+            return {"signal": "Люди перекрывают проход к столам.",
+                    "response": "Перенести место ожидания за пределы прохода."}
+
+        result = write_batch(ask, {"slide_12": ("Побочные эффекты", "safeguards", schema_for("safeguards"))},
+                             {}, "", report_error, lambda value, role: "")
+        self.assertEqual(requests, [["slide_12"], ["signal", "response"]])
+        self.assertEqual(result["slide_12"]["risk"], slide["risk"])
+        self.assertIn("Перенести", result["slide_12"]["response"])
+
+    def test_exact_options_are_read_from_brief(self):
+        self.assertEqual(named_options("Сравни ровно два варианта: предзаказ и отдельная линия выдачи."),
+                         ("предзаказ", "отдельная линия выдачи"))
+        self.assertEqual(named_options("Предложи варианты самостоятельно."), ())
+
+    def test_safe_complete_sentence_survives_without_model_retry(self):
+        slide = {"explanation": "Пробы проводят в сравнимые часы.",
+                 "example": "Замер позволяет оценить типичное ожидание. Время уже уменьшилось на 10%.",
+                 "conclusion": "Затем сопоставляют результаты двух режимов."}
+
+        def ask(schema, prompt, seed=42):
+            self.assertEqual(schema["required"], ["slide_7"])
+            return {"slide_7": slide}
+
+        result = write_batch(ask, {"slide_7": ("Метод замера", "measurement", schema_for("measurement"))},
+                             {}, "", report_error, lambda value, role: "")
+        self.assertEqual(result["slide_7"]["example"], "Замер позволяет оценить типичное ожидание.")
+
     def test_median_definition_does_not_substitute_the_mean(self):
         wrong = {"items": [{"term": "Медианное ожидание", "meaning": "Среднее время ожидания."}]}
         right = {"items": [{"term": "Медианное ожидание", "meaning": "Середина упорядоченного ряда замеров."}]}
