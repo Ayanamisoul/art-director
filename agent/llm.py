@@ -7,18 +7,14 @@ import urllib.request
 from uuid import uuid4
 
 
-def _wants_chart(brief):
-    return (re.search(r"\b(?:диаграмм[уаеы]?|график)\b", brief, re.I)
-            and not re.search(r"\b(?:без|не добавляй|не нужна)\s+(?:диаграмм\w*|график\w*)", brief, re.I))
-
-
 def _local_deck(messages):
     """Constrain local models to a slide plan instead of asking for MCP syntax."""
     from judge import period_series, requested_layout
+    from core.blueprint import wants_chart
     requests = [m["content"] for m in messages if m["role"] == "user"]
     count, table = requested_layout(requests[0])
     series = period_series(requests[0])
-    table = table or bool(series and _wants_chart(requests[0]))
+    table = table or bool(series and wants_chart(requests[0]))
     if messages[-1]["role"] == "tool":
         requests.append("Исправь замечание сборщика. " + messages[-1]["content"][:600])
     prompt = (
@@ -116,6 +112,7 @@ def _restore_metrics(brief, pages, series):
 
 def _local_call(message, requests):
     from judge import period_series
+    from core.blueprint import parse_plan, wants_chart
     data = json.loads(message.get("content") or "{}")
     cover = data.get("cover", {})
     pages = data.get("slides") or [data[f"slide_{i}"] for i in range(2, len(data)+1)]
@@ -129,9 +126,9 @@ def _local_call(message, requests):
                 column = "Значение"
             page["table"] = {"headers": [label, column],
                              "rows": [[str(i), value] for i, value in enumerate(numbers, 1)]}
-    if series and any(p.get("table") for p in pages):
+    if series and any(p.get("table") for p in pages) and not parse_plan(requests[0]["content"]):
         _restore_metrics(brief, pages, series)
-        if _wants_chart(brief):
+        if wants_chart(brief):
             for page in pages:
                 data_table = page.get("table") or {}
                 if len(data_table.get("headers", [])) == 2 and 2 <= len(data_table["rows"]) <= 6:

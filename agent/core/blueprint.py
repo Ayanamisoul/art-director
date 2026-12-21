@@ -6,6 +6,16 @@ import re
 MARKER = "\nПлан макетов (тип, номер страницы образца): "
 
 
+def wants_chart(brief):
+    return (re.search(r"\b(?:диаграмм[уаеы]?|график)\b", brief, re.I)
+            and not re.search(r"\b(?:без|не добавляй|не нужна)\s+(?:диаграмм\w*|график\w*)", brief, re.I))
+
+
+def has_process(brief):
+    return bool(re.search(r"\b(?:схем\w*\s+(?:процесс|маршрут|работ|обслуживан|проверк|тест)|"
+                          r"этапы внедрения)\w*", brief, re.I))
+
+
 def _catalog(path):
     if path.suffix.lower() == ".pdf":
         import fitz
@@ -36,7 +46,10 @@ def _catalog(path):
                 if fields:
                     width = max(s.width or 0 for s in fields)
                     if width > .27*deck.slide_width:
-                        yield "wide" if width > .64*deck.slide_width else "split", i
+                        role = "wide" if width > .64*deck.slide_width else "split"
+                        yield role, i
+                        if role == "wide":
+                            yield "cards2", i
 
 
 def make_plan(path, brief):
@@ -44,7 +57,8 @@ def make_plan(path, brief):
     count, table = requested_layout(brief)
     if not count and re.search(r"разв[её]рнут|подробн|длинн", brief.lower()) and not re.search(r"\d+\s*слайд", brief.lower()):
         count = 14
-    if not count or not 8 <= count <= 40 or period_series(brief):
+    series = period_series(brief)
+    if not count or not 8 <= count <= 40 or (series and not (wants_chart(brief) and 3 <= len(series[1]) <= 6)):
         return []
     pools = defaultdict(list)
     if path:
@@ -56,6 +70,8 @@ def make_plan(path, brief):
     rhythm = ["split", "compare", "wide", "split", "wide"]
     from core.trace import activities
     labs = activities(brief, count)
+    rich_report = bool(series)
+    process = has_process(brief)
     for i in range(count-1):
         role = rhythm[i % len(rhythm)]
         if i == count-2:
@@ -73,6 +89,23 @@ def make_plan(path, brief):
                     "compare": "cards2", "sequence": "cards3", "plot": "plot", "quiz": "split"}[activity]
         elif role == "wide" and (labs or i % 5 == 2):
             role = "concepts"
+        if not labs:
+            if rich_report and i == 2:
+                role = "series_chart"
+            elif rich_report and i == 0:
+                role = "series_table" if table else "concepts"
+            elif rich_report and i == 3:
+                role = "series_takeaway"
+            elif process and i in (4, 9):
+                role = "trial_flow" if rich_report and i == 9 else "flow"
+            elif rich_report and i == 6 and re.search(r"\b(?:сравн|сопостав)", brief, re.I):
+                role = "matrix"
+            elif rich_report and i == 11 and re.search(r"\bриски?\b", brief, re.I):
+                role = "risks"
+            elif rich_report and i == count-2:
+                role = "decision"
+            elif (rich_report or process) and i in (6, 11) and comparisons:
+                role = comparisons[0]
         pool = pools[role] or pools["wide"] or pools["split"] or [0]
         if role == "split" and not pools["split"]:
             role = "wide"
@@ -86,7 +119,12 @@ def instruction(plan):
     return ("\nСоблюдай порядок макетов. На каждый элемент нужен один слайд. "
             "cover — обложка, split — короткий заголовок и пояснение, wide — развёрнутый пример, "
             "cards2 и cards3 — ровно 2 или 3 заполненных блока cards, table — таблица, "
-            "plot — числовая таблица для графика, concepts — тезис и несколько самостоятельных "
+            "plot и series_chart — числовая таблица для графика, series_table — исходные значения, "
+            "series_takeaway — начальное и конечное значение и разница, "
+            "flow — последовательно связанные этапы процесса, trial_flow — порядок проверки решения, "
+            "matrix — сравнение по критериям, "
+            "risks — таблица рисков и мер, decision — решение, ответственный и критерии проверки, "
+            "concepts — тезис и несколько самостоятельных "
             "пояснений с короткими заголовками или значениями (поле stats), "
             "summary — содержательный итог. Номера страниц не выводи в тексте."
             + MARKER + json.dumps(plan))
@@ -99,7 +137,9 @@ def parse_plan(system):
         plan = json.loads(system.rsplit(MARKER, 1)[1])
         if isinstance(plan, list) and 8 <= len(plan) <= 40 and all(
             isinstance(slot, list) and len(slot) == 2 and
-            slot[0] in ("cover", "split", "wide", "cards2", "cards3", "table", "summary", "concepts", "plot")
+            slot[0] in ("cover", "split", "wide", "cards2", "cards3", "table", "summary", "concepts", "plot",
+                        "flow", "trial_flow", "series_chart", "series_table", "series_takeaway",
+                        "matrix", "risks", "decision")
             and type(slot[1]) is int for slot in plan):
             return plan
     except ValueError:

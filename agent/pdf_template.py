@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from io import BytesIO
-from math import ceil, log10
+from math import ceil
 from pathlib import Path
 import os
 import re
@@ -372,47 +372,6 @@ def _columns(area, n, gap):
             for i in range(n)]
 
 
-def _column_chart(canvas, area, layout, sd, style):
-    """Keep the workbook editable. Only chart comparable numeric data, never donor values."""
-    from pptx.chart.data import CategoryChartData
-    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_TICK_MARK
-
-    table = sd["table"]
-    rows = table["rows"]
-    if len(table["headers"]) != 2 or not 2 <= len(rows) <= 6:
-        return False
-    if not all(re.fullmatch(r"\d{1,10}", r[1]) for r in rows):
-        return False
-    data = CategoryChartData()
-    data.categories = [r[0] for r in rows]
-    data.add_series(table["headers"][1], [int(r[1]) for r in rows])
-    chart = canvas.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, *canvas.bounds(area), data).chart
-    chart.has_legend = False
-    chart.has_title = True
-    chart.chart_title.text_frame.text = table["headers"][1]
-    chart.font.name, chart.font.size = style.name, Pt(17)
-    chart.font.color.rgb = RGBColor.from_string(f"{style.color:06X}")
-    chart.value_axis.minimum_scale = 0
-    top = max(1, max(int(r[1]) for r in rows))
-    scale = 10 ** int(log10(max(1, top // 5)))
-    step = next(n * scale for n in (1, 2, 5, 10) if n * scale >= top / 6)
-    chart.value_axis.major_unit = step
-    chart.value_axis.maximum_scale = (top // step + 1) * step
-    for axis in (chart.category_axis, chart.value_axis):
-        axis.major_tick_mark = XL_TICK_MARK.NONE
-    plot = chart.plots[0]
-    plot.gap_width = 55
-    plot.has_data_labels = True
-    plot.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
-    plot.data_labels.show_value = True
-    plot.data_labels.font.bold = True
-    plot.data_labels.font.size = Pt(19)
-    fill = chart.series[0].format.fill
-    fill.solid()
-    fill.fore_color.rgb = RGBColor(*(layout.accent or RGBColor.from_string(f"{style.color:06X}")))
-    return True
-
-
 def _content(canvas, layout, sd, plain_bullets, image):
     w, h = layout.width, layout.height
     body = layout.body_box()
@@ -446,7 +405,10 @@ def _content(canvas, layout, sd, plain_bullets, image):
         canvas.text(header_note, _rows(bullets, style), body_style=style, max_pt=min(24, max_body))
         bullets = []
     if sd.get("table"):
-        if sd.get("chart") == "column" and _column_chart(canvas, body, layout, sd, style):
+        from slide_exhibits import column_chart
+        accent = bytes(layout.accent).hex().upper() if layout.accent else f"{style.color:06X}"
+        if sd.get("chart") == "column" and column_chart(
+                canvas.slide, canvas.bounds(body), sd["table"], style.name, f"{style.color:06X}", accent):
             if chart_note and layout.vertical:
                 note = fitz.Rect(title.x0, title.y1+.042*h, title.x1, .93*h)
                 canvas.text(note, [(chart_note, style, 0)], body_style=style, max_pt=22)
@@ -479,6 +441,16 @@ def _content(canvas, layout, sd, plain_bullets, image):
             body = text
     if sd.get("subtitle"):
         bullets = [{"text": sd["subtitle"], "sub": []}, *bullets]
+    if sd.get("flow") and cards and not image:
+        from slide_exhibits import add_flow
+        if bullets:
+            note = fitz.Rect(body.x0, body.y0, body.x1, body.y0 + .09*h)
+            canvas.text(note, _rows(bullets, style), body_style=style, max_pt=22)
+            body.y0 = note.y1+.025*h
+        ink = f"{style.color:06X}"
+        accent = bytes(layout.accent).hex().upper() if layout.accent else ink
+        add_flow(canvas.slide, canvas.bounds(body), cards, style.name, ink, accent, "FFFFFF")
+        return
     parts = []
     if bullets:
         parts.append(("bullets", max(1.35, sum(1 + len(b["sub"])*.7 for b in bullets))))
@@ -543,7 +515,7 @@ def _content(canvas, layout, sd, plain_bullets, image):
                 label, caption, size = group["title"], group["text"], style.size*1.30
             else:
                 label, caption = group["value"], group["caption"]
-                size = style.size*(1.9 if len(label) <= 13 else 1.4)
+                size = style.size*(1.9 if len(label) <= 13 and re.search(r"\d|=", label) else 1.4)
             heading = replace(style, size=size, bold=True)
             if kind == "stats" and layout.accent and re.search(r"\d|=", label):
                 heading = replace(heading, color=int.from_bytes(bytes(layout.accent), "big"))

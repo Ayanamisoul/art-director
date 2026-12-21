@@ -305,6 +305,10 @@ async def create_presentation(brief: str = Form(...), template: UploadFile | Non
             if result["error"].startswith("Модель исчерпала лимит"):
                 raise HTTPException(429, "Модель исчерпала лимит запросов или баланс. Проверьте тариф или выберите другую модель.")
             raise HTTPException(502, "Сервис генерации не ответил. Повторите попытку через минуту.")
+        rejected = next((m["content"] for m in reversed(state["messages"])
+                         if m["role"] == "tool" and m["content"].startswith("Презентация НЕ сохранена")), "")
+        if rejected and "\n- " in rejected:
+            raise HTTPException(422, rejected.split("\n- ", 1)[1][:400])
         raise HTTPException(422, "Собрать презентацию не удалось. Попробуйте уточнить тему или сократить исходный текст.")
     return {"name": name, "title": deck["title"], "slides": len(deck["slides"]),
             "session_id": state["id"], "file": f"/files/{name}.pptx", "validation": result["validation"]}

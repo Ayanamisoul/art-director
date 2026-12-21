@@ -686,13 +686,31 @@ def _shrink_body_to(prs, body, obstacle_left) -> None:
         body.width = limit
 
 
-def _fit_ph_text(prs, ph, start_pt, min_pt):
+def _fit_ph_text(prs, ph, start_pt, min_pt, boundary=None):
     """Подогнать текст титула в исходном плейсхолдере дизайнера."""
     if ph.left is None or ph.width is None:
         return
     ph.text_frame.word_wrap = True
     text = ph.text_frame.text
     if not text:
+        return
+    if boundary is not None and boundary > ph.top + ph.height:
+        from math import ceil
+        from slide_layout import fit_body, text_height
+        frame = ph.text_frame
+        face = next((r.font.name for p in frame.paragraphs for r in p.runs if r.font.name), "Arial")
+        inset = frame.margin_top + frame.margin_bottom
+        width = (ph.width - frame.margin_left - frame.margin_right)*.88/12700
+        capacity = boundary-ph.top-inset
+        pt = fit_body([text], width, capacity/12700, low=min_pt, high=start_pt, font=face)
+        needed = Pt(ceil(text_height(text, width, pt, face))) + inset
+        if needed > ph.height:
+            ph.height = min(boundary-ph.top, round(needed))
+            frame.vertical_anchor = MSO_ANCHOR.TOP
+        if pt != start_pt:
+            for para in frame.paragraphs:
+                for run in para.runs:
+                    run.font.size = Pt(pt)
         return
     pt = start_pt
     box_pt = max((ph.height or 0) / 12700.0, 30)
@@ -822,6 +840,9 @@ def _retext_slide(prs, slide, sd: dict, t: dict, logo=None) -> None:
                 _remove_shape(shape)
     for sh in _empty_pic_placeholders(slide):
         _remove_shape(sh)
+    if title is not None and kind == "content":
+        after = [ph.top - Pt(4) for ph in bodies if ph.top > title.top]
+        _fit_ph_text(prs, title, _ph_font_pt(slide, title), min_pt=20, boundary=min(after, default=None))
     if kind == "content":
         if not _fill_columns(slide, prs, bodies, sd, t):
             body = _body_slot(slide, prs, title, bodies)
@@ -833,7 +854,7 @@ def _retext_slide(prs, slide, sd: dict, t: dict, logo=None) -> None:
             _set_shape_lines(bodies.pop(0), [sd["subtitle"]])
         for extra in bodies:
             _remove_shape(extra)
-    if title is not None:
+    if title is not None and kind != "content":
         _fit_ph_text(prs, title, _ph_font_pt(slide, title), min_pt=24)
     if kind != "content" and _slide_image(sd):
         _add_template_image(slide, prs, _slide_image(sd), avoid=logo)
@@ -983,12 +1004,13 @@ def _native_content(slide, prs, body, sd, theme, logo=None, markers=False):
     sw, sh = prs.slide_width, prs.slide_height
     image = _slide_image(sd)
     stats, cards = sd.get("stats") or [], sd.get("cards") or []
+    stats_in_body = bool(stats and not cards and not image)
     if "user_font" in theme:
         theme = slide_theme(slide, theme, body)
     lines = _bullet_lines(sd.get("bullets"))
     x, y = body.left / sw, body.top / sh
     right = min(.97, x + body.width / sw)
-    bottom = min(.72 if stats else .96, y + body.height / sh)
+    bottom = min(.72 if stats and not stats_in_body else .93, y + body.height / sh)
     if image:
         if x > .46:
             image_zone = (.05, .25, x - .075, (.71 if stats else .93) - .25)
@@ -999,10 +1021,35 @@ def _native_content(slide, prs, body, sd, theme, logo=None, markers=False):
     x, y, w, h = _avoid_rect(x, y, right - x, bottom - y, logo)
     if sd.get("table"):
         from slide_table import add_table
+        if sd.get("chart") == "column":
+            from slide_exhibits import column_chart
+            note = sd.get("chart_note", "")
+            reserve = min(.16, h*.25) if note else 0
+            if column_chart(slide, (int(x*sw), int(y*sh), int(w*sw), int((h-reserve)*sh)),
+                            sd["table"], theme["font"], theme["text"], theme["accent"]):
+                if reserve:
+                    body.left, body.top = int(x*sw), int((y+h-reserve+.01)*sh)
+                    body.width, body.height = int(w*sw), int((reserve-.01)*sh)
+                    _fill_native_body(body, [(note, 0)], theme, {**sd, "font_size": 22}, markers)
+                else:
+                    _remove_shape(body)
+                return
         _remove_shape(body)
         surface = tint(theme["bg"], theme["accent"])
         add_table(slide, sd["table"], (int(x*sw), int(y*sh), int(w*sw), int(h*sh)),
                   theme["font"], theme["text"], surface, theme["bg"], readable(theme["text"], surface))
+        return
+    if (sd.get("flow") and len(cards) in (2, 3) and not image) or stats_in_body:
+        from slide_exhibits import add_flow
+        reserve = min(.19, h*.29) if lines else 0
+        if reserve:
+            body.left, body.top, body.width, body.height = int(x*sw), int(y*sh), int(w*sw), int(reserve*sh)
+            _fill_native_body(body, lines, theme, {**sd, "font_size": 24}, markers)
+        else:
+            _remove_shape(body)
+        blocks = ([{"title": st["value"], "text": st["caption"]} for st in stats] if stats_in_body else cards)
+        add_flow(slide, (int(x*sw), int((y+reserve)*sh), int(w*sw), int((h-reserve)*sh)),
+                 blocks, theme["font"], theme["text"], theme["accent"], theme["bg"], connected=not stats_in_body)
         return
     body_h = h
     if cards:

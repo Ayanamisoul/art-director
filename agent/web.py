@@ -87,7 +87,7 @@ def client_archive():
     result = io.BytesIO()
     sources = [ROOT / f'{name}.py' for name in (
         'browser', 'workspace', 'config', 'main', 'llm', 'mcp_client', 'judge', 'prompts',
-        'pdf_template', 'pptx_builder', 'slide_content', 'slide_layout', 'slide_table',
+        'pdf_template', 'pptx_builder', 'slide_content', 'slide_layout', 'slide_table', 'slide_exhibits',
         'subsections', 'template_palette', 'tool_names', 'validation')]
     for folder in ('core', 'routers', 'mcp_servers'):
         sources.extend((ROOT / folder).glob('*.py'))

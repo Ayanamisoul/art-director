@@ -113,6 +113,11 @@ def text_height(text, width_pt, size, font):
     return lines * 1.18 * size
 
 
+def longest_word_width(text, size, font):
+    """Unwrapped word width in PowerPoint points."""
+    return max((width for line in _measure(text, font) for width in line), default=0) * size
+
+
 def fit_body(rows, width_pt, height_pt, *, low=18, high=32, font="Arial", spacing=.18):
     """Largest whole-point body size that fits measured words and paragraph spacing.
 

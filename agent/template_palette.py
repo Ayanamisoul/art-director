@@ -98,11 +98,13 @@ def slide_theme(slide, defaults, body=None):
                 fills = prop.xpath("./a:solidFill/*")
                 if fills and color(fills[0]):
                     result["text"] = readable(color(fills[0]), bg, (ink,))
-        if not defaults.get("user_accent"):
-            title = slide.shapes.title
-            if title is not None:
-                colors = title._element.xpath("./p:txBody/a:p//a:solidFill/*")
-                local_ink = color(colors[0]) if colors else None
-                if local_ink and max(_channels(local_ink)) - min(_channels(local_ink)) > 32:
-                    result["accent"] = local_ink
+    if not defaults.get("user_accent"):
+        title = slide.shapes.title
+        colors = title._element.xpath("./p:txBody/a:p//a:solidFill/*") if title is not None else []
+        colors += slide._element.xpath("./p:cSld/p:spTree/p:cxnSp/p:spPr/a:ln/a:solidFill/*")
+        for node in colors:
+            local_ink = color(node)
+            if local_ink and len(local_ink) == 6 and max(_channels(local_ink)) - min(_channels(local_ink)) > 32:
+                result["accent"] = local_ink.upper()
+                break
     return result
