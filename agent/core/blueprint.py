@@ -20,6 +20,8 @@ def _catalog(path):
                     yield "cards"+str(count), i+1
                 elif not layout.panels and not layout.images:
                     yield "split" if layout.vertical else "wide", i+1
+                    if layout.vertical and layout.chart_color is not None:
+                        yield "plot", i+1
     else:
         from pptx import Presentation
         from pptx.enum.shapes import PP_PLACEHOLDER
@@ -52,6 +54,8 @@ def make_plan(path, brief):
     plan = [["cover", 1 if path else 0]]
     comparisons = [key for key in ("cards2", "cards3") if pools[key]]
     rhythm = ["split", "compare", "wide", "split", "wide"]
+    from core.trace import activities
+    labs = activities(brief, count)
     for i in range(count-1):
         role = rhythm[i % len(rhythm)]
         if i == count-2:
@@ -63,6 +67,12 @@ def make_plan(path, brief):
         elif (i == 4 and not table and re.search(r"сравн|сопостав|пошагов", brief.lower())
               and not re.search(r"(?:без|не нужна|не добавляй|не делай)\s+таблиц", brief.lower())):
             role = "table"
+        if i+1 in labs:
+            activity, _ = labs[i+1]
+            role = {"demo": "wide" if i % 2 else "split", "trace": "table", "syntax": "split",
+                    "compare": "cards2", "sequence": "cards3", "plot": "plot", "quiz": "split"}[activity]
+        elif role == "wide" and (labs or i % 5 == 2):
+            role = "concepts"
         pool = pools[role] or pools["wide"] or pools["split"] or [0]
         if role == "split" and not pools["split"]:
             role = "wide"
@@ -76,6 +86,8 @@ def instruction(plan):
     return ("\nСоблюдай порядок макетов. На каждый элемент нужен один слайд. "
             "cover — обложка, split — короткий заголовок и пояснение, wide — развёрнутый пример, "
             "cards2 и cards3 — ровно 2 или 3 заполненных блока cards, table — таблица, "
+            "plot — числовая таблица для графика, concepts — тезис и несколько самостоятельных "
+            "пояснений с короткими заголовками или значениями (поле stats), "
             "summary — содержательный итог. Номера страниц не выводи в тексте."
             + MARKER + json.dumps(plan))
 
@@ -87,7 +99,7 @@ def parse_plan(system):
         plan = json.loads(system.rsplit(MARKER, 1)[1])
         if isinstance(plan, list) and 8 <= len(plan) <= 40 and all(
             isinstance(slot, list) and len(slot) == 2 and
-            slot[0] in ("cover", "split", "wide", "cards2", "cards3", "table", "summary")
+            slot[0] in ("cover", "split", "wide", "cards2", "cards3", "table", "summary", "concepts", "plot")
             and type(slot[1]) is int for slot in plan):
             return plan
     except ValueError:

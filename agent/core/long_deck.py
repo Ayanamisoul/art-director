@@ -28,6 +28,9 @@ def generation_schema(value):
 
 
 def schema_for(role, title=""):
+    if role == "concepts":
+        return obj(lead=line(115), items={"type": "array", "items": obj(term=line(28), meaning=line(94)),
+                                         "minItems": 3, "maxItems": 3})
     if role.startswith("cards"):
         n = int(role[-1])
         return obj(cards={"type": "array", "items": obj(title=line(32), text=line(115)),
@@ -50,6 +53,10 @@ def flagged_pages(feedback, count):
 
 
 def invalid_fields(data, schema):
+    if "enum" in schema:
+        return data not in schema["enum"]
+    if schema["type"] == "integer":
+        return type(data) is not int or not schema["minimum"] <= data <= schema["maximum"]
     if schema["type"] == "object":
         return not isinstance(data, dict) or any(
             invalid_fields(data.get(k), spec) for k, spec in schema["properties"].items())
@@ -81,8 +88,10 @@ def generate(model, messages, plan, timeout):
     def key(i):
         return f"slide_{i+1}"
 
+    from core import trace
     roles = [slot[0] for slot in plan]
-    slots = [key(i) for i in range(1, len(plan))]
+    labs = trace.activities(brief, len(plan))
+    slots = [key(i) for i in range(1, len(plan)) if i not in labs]
     previous = [call for turn in messages if turn.get("role") == "assistant"
                 for call in turn.get("tool_calls", []) if call["function"]["name"] == "save_presentation"]
     pages = []
@@ -98,8 +107,17 @@ def generate(model, messages, plan, timeout):
             return {"cover": pages[0], "slides": pages[1:]}
     else:
         formats = {"cards2": "сравни два понятия", "cards3": "разбери три случая",
+                   "concepts": "выдели три понятия, шага или показателя",
                    "table": "составь справочную таблицу", "summary": "подведи содержательный итог"}
-        hints = ", ".join(f"{i+1} — {formats[role]}" for i, role in enumerate(roles) if role in formats)
+        hints = ", ".join(f"{i+1} — {formats[role]}" for i, role in enumerate(roles) if role in formats and i not in labs)
+        if labs:
+            hints += ("\nСейчас придумай только обложку, вводные слайды и заключение. В начале объясни смысл "
+                      "языка, отличие от машинного кода, назначение регистров, разбор записи Intel. "
+                      "Примеры команд, решение и практика будут в середине, их подготовит отдельный этап. "
+                      "Заключение — метод самопроверки при чтении кода.")
+            hints += "\nСмысл каждого слайда: " + json.dumps(
+                {key(i): trace.theory_guidance(i) for i in range(1, len(plan)) if i not in labs},
+                ensure_ascii=False)
         task = (
                       "Этап 1. Придумай заголовки презентации на русском. JSON. "
                       "На обложке краткое название и польза для читателя. Далее разложи тему от простого к "
@@ -118,9 +136,51 @@ def generate(model, messages, plan, timeout):
             task += "\nЗамени повторы и технические названия макетов содержательными заголовками."
         else:
             raise PlanError("Модель не предложила разные заголовки. Уточните тему.")
-        pages = [outline["cover"]] + [{"title": t} for t in titles]
+        pages = [outline["cover"]] + [{"title": outline.get(key(i), "").strip().rstrip(".")}
+                                     for i in range(1, len(plan))]
         todo = list(range(1, len(plan)))
-    titles = {key(i): page["title"] for i, page in enumerate(pages)}
+    if labs:
+        _, registers = trace.requested(brief)
+        pending = [i for i in todo if i in labs]
+        for start in range(0, len(pending), 3):
+            batch = pending[start:start+3]
+            specs = {key(i): trace.exercise_schema(*labs[i], registers) for i in batch}
+            modes = {"demo": "объясни действие одной команды", "compare": "сравни две разные команды на одних данных",
+                     "syntax": "разбор порядка операндов в команде MOV между разными регистрами",
+                     "trace": "разбери вычисление по шагам в таблице", "sequence": "три действия подряд",
+                     "plot": "диаграмма изменения первого регистра", "quiz": "задача на самопроверку с тремя шагами"}
+            descriptions = {key(i): modes[labs[i][0]] + ". Выбор команд " + ", ".join(labs[i][1]) for i in batch}
+            task = ("Придумай независимые учебные примеры в синтаксисе Intel. Напиши содержательный заголовок "
+                    "до 38 знаков о смысле операции. В explanation объясни правило полным предложением по-русски "
+                    "без чисел. В остальных полях задай начальные значения, операцию, получателя dest и источник "
+                    "operand. Для унарной команды поле operand будет проигнорировано. Выбери различные значения "
+                    "регистров от 10 до 30 и небольшие приращения. Избегай отрицательных результатов. "
+                    "Каждый шаг должен менять значение. В серии используй разные команды. "
+                    "Для MOV копируй между разными регистрами. Для диаграммы меняй значение заметно. "
+                    "Не используй в заголовке цифры, ответы, номера страниц. "
+                    + json.dumps(descriptions, ensure_ascii=False))
+            if feedback:
+                task += "\nПроверь замечания к этим слайдам: " + feedback[:700]
+            result = ask(obj(**specs), task)
+            for i in batch:
+                k = key(i)
+                for attempt in range(3):
+                    try:
+                        if invalid_fields(result.get(k), specs[k]):
+                            raise ValueError("Сократи заголовок до 30 знаков, пояснение до 90. Числа от 1 до 30.")
+                        pages[i] = trace.example(result[k], *labs[i], registers)
+                        break
+                    except ValueError as exc:
+                        if attempt == 2:
+                            raise PlanError("Модель не смогла уместить корректный пример в слайд.") from exc
+                        result.update(ask(obj(**{k: specs[k]}), task + f"\nЗаново только {k}. {exc} "
+                                          + ("Используй константы от 1 до 3." if attempt else "")))
+        todo = [i for i in todo if i not in labs]
+        for i in todo:
+            if roles[i] in ("summary", "wide", "split"):
+                roles[i] = "concepts"
+    titles = {key(i): re.sub(r"\s+(?:vs\.?|versus)\s+", " и ", page["title"], flags=re.I)
+              for i, page in enumerate(pages)}
     for start in range(0, len(todo), 3):
         batch = todo[start:start+3]
         task = ("Этап 2. Напиши только содержание указанных слайдов на русском, JSON. "
@@ -142,12 +202,27 @@ def generate(model, messages, plan, timeout):
                 {key(i): pages[i] for i in batch}, ensure_ascii=False)[:1800]
         task += "\nЗаполни только " + json.dumps({key(i): titles[key(i)] for i in batch}, ensure_ascii=False)
         specs = {key(i): schema_for(roles[i], titles[key(i)]) for i in batch}
+        if any("items" in spec["properties"] for spec in specs.values()):
+            task += ("\nВ lead укажи общий контекст. В items выдели разные понятия, действия или результаты. "
+                     "В term короткий заголовок. В meaning конкретное пояснение или пример. "
+                     "Для количественных показателей используй только числа и единицы из задания.")
+        if labs:
+            task += ("\nДля каждого слайда дай один конкретный тезис lead и короткие термины term с "
+                     "пояснениями meaning. Различай язык ассемблера, программу-переводчик и машинный код. "
+                     "Регистры общего назначения могут хранить числа и адреса. У команд Intel получатель слева. "
+                     "Используй только указанные регистры. На последнем слайде дай алгоритм самопроверки. "
+                     "Без листингов, формул и повторов. Весь текст на естественном русском языке. "
+                     "Если есть карточки, первая и вторая должны отвечать заголовку и описывать "
+                     "разные стороны сравнения. Соблюдай факты для конкретного слайда: "
+                     + json.dumps({key(i): trace.theory_guidance(i) for i in batch}, ensure_ascii=False))
         if any("answer" in spec["properties"] for spec in specs.values()):
             task += ("\nВ задаче укажи исходные данные в question, ход решения в steps и точный "
                      "ответ в answer. Проверь, что ответ следует из решения.")
         result = ask(obj(**specs), task)
         for attempt in range(2):
-            retry = {k: spec for k, spec in specs.items() if invalid_fields(result.get(k), spec)}
+            mismatches = {key(i): trace.theory_error(result[key(i)], i) for i in batch
+                          if labs and key(i) in result}
+            retry = {k: spec for k, spec in specs.items() if invalid_fields(result.get(k), spec) or mismatches.get(k)}
             if not retry:
                 break
             fix = ("\nПерепиши только эти слайды: " + ", ".join(retry)
@@ -155,12 +230,18 @@ def generate(model, messages, plan, timeout):
                    "Без листингов, переносов и разметки. Объясни пример словами.")
             if attempt:
                 fix += " Используй не более семи слов в каждом поле, в таблице не более трёх."
+            fix += " " + " ".join(error for error in mismatches.values() if error)
             result.update(ask(obj(**retry), task + fix))
-        if invalid_fields(result, obj(**specs)):
-            raise PlanError("Модель не смогла уместить текст в макете. Уточните объём материала.")
+        if invalid_fields(result, obj(**specs)) or (labs and any(trace.theory_error(result[key(i)], i) for i in batch)):
+            raise PlanError("Модель не смогла уместить корректное пояснение в макете. Уточните тему.")
         for i in batch:
             entry = result[key(i)]
-            if "explanation" in entry:
+            if "items" in entry:
+                canonical = lambda s: re.sub(r"\W+", "", s.casefold())
+                lead = entry["lead"]
+                entry = {"bullets": [] if canonical(lead) == canonical(titles[key(i)]) else [lead], "stats": [
+                    {"value": s["term"], "caption": s["meaning"]} for s in entry["items"]]}
+            elif "explanation" in entry:
                 entry = {"bullets": [entry[k] for k in ("explanation", "example", "conclusion")]}
             elif "question" in entry:
                 entry = {"bullets": [entry[k] for k in ("question", "steps", "answer")]}

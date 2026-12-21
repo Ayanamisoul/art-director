@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from io import BytesIO
-from math import ceil
+from math import ceil, log10
 from pathlib import Path
 import os
 import re
@@ -159,6 +159,13 @@ class Layout:
                            for other in self.panels):
                     self.panels.append(r)
         self.has_text = bool(blocks)
+        bars = Counter(tuple(round(c*255) for c in p["fill"]) for p in self.paths
+                       if p.get("fill") and max(p["fill"])-min(p["fill"]) > .18
+                       and .014*w < p["rect"].width < .18*w and p["rect"].height > .1*h)
+        self.chart_color = next((rgb for rgb, total in bars.most_common() if total >= 3), None)
+        accents = Counter(tuple(round(c*255) for c in p["fill"]) for p in self.paths
+                          if p.get("fill") and max(p["fill"])-min(p["fill"]) > .22)
+        self.accent = self.chart_color or (accents.most_common(1)[0][0] if accents else None)
 
     def body_box(self):
         w, h, m = self.width, self.height, self.margin
@@ -292,8 +299,10 @@ class Canvas:
             ratios = [style.size / body_style.size for _, style, _ in rows]
             minimum = ceil(18 / min(ratios) - .00001)
             indent = max(level * max_pt for _, _, level in rows)
+            # Reserve space for browser and Office differences in bold glyph widths and line boxes.
+            weight = .90 if any(face.bold for _, face, _ in rows) else .97
             size = fit_body([(row[0], ratio) for row, ratio in zip(rows, ratios)],
-                            area.width * self.sx / 12700 - indent, area.height * self.sy / 12700,
+                            (area.width * self.sx / 12700 - indent)*weight, area.height * self.sy / 12700*.91,
                             low=minimum, high=max_pt, font=body_style.name, spacing=spacing)
             rows = [(text, replace(style, size=size*ratio*12700/self.sx), level)
                     for (text, style, level), ratio in zip(rows, ratios)]
@@ -363,6 +372,47 @@ def _columns(area, n, gap):
             for i in range(n)]
 
 
+def _column_chart(canvas, area, layout, sd, style):
+    """Keep the workbook editable. Only chart comparable numeric data, never donor values."""
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_TICK_MARK
+
+    table = sd["table"]
+    rows = table["rows"]
+    if len(table["headers"]) != 2 or not 2 <= len(rows) <= 6:
+        return False
+    if not all(re.fullmatch(r"\d{1,10}", r[1]) for r in rows):
+        return False
+    data = CategoryChartData()
+    data.categories = [r[0] for r in rows]
+    data.add_series(table["headers"][1], [int(r[1]) for r in rows])
+    chart = canvas.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, *canvas.bounds(area), data).chart
+    chart.has_legend = False
+    chart.has_title = True
+    chart.chart_title.text_frame.text = table["headers"][1]
+    chart.font.name, chart.font.size = style.name, Pt(17)
+    chart.font.color.rgb = RGBColor.from_string(f"{style.color:06X}")
+    chart.value_axis.minimum_scale = 0
+    top = max(1, max(int(r[1]) for r in rows))
+    scale = 10 ** int(log10(max(1, top // 5)))
+    step = next(n * scale for n in (1, 2, 5, 10) if n * scale >= top / 6)
+    chart.value_axis.major_unit = step
+    chart.value_axis.maximum_scale = (top // step + 1) * step
+    for axis in (chart.category_axis, chart.value_axis):
+        axis.major_tick_mark = XL_TICK_MARK.NONE
+    plot = chart.plots[0]
+    plot.gap_width = 55
+    plot.has_data_labels = True
+    plot.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
+    plot.data_labels.show_value = True
+    plot.data_labels.font.bold = True
+    plot.data_labels.font.size = Pt(19)
+    fill = chart.series[0].format.fill
+    fill.solid()
+    fill.fore_color.rgb = RGBColor(*(layout.accent or RGBColor.from_string(f"{style.color:06X}")))
+    return True
+
+
 def _content(canvas, layout, sd, plain_bullets, image):
     w, h = layout.width, layout.height
     body = layout.body_box()
@@ -376,8 +426,9 @@ def _content(canvas, layout, sd, plain_bullets, image):
     title_bottom = .89*h if layout.vertical else (layout.horizontal or body.y0)-.012*h
     title = _title_area(layout, title_bottom)
     side_note = bool(layout.vertical and stats and bullets and not cards and not image)
+    chart_note = sd.get("chart_note") if sd.get("chart") == "column" and sd.get("table") else None
     header_note = None
-    if (layout.horizontal and not layout.vertical and cards and not image and len(bullets) == 1
+    if (layout.horizontal and not layout.vertical and (cards or stats) and not image and len(bullets) == 1
             and not bullets[0]["sub"] and len(bullets[0]["text"]) <= 140):
         note = fitz.Rect(.57*w, title.y0, w - layout.margin, title.y1)
         available = title.height * canvas.sy / 12700 * .98
@@ -386,15 +437,20 @@ def _content(canvas, layout, sd, plain_bullets, image):
                 and text_height(bullets[0]["text"], note.width * canvas.sx / 12700, 18, style.name) <= available):
             title.x1 = .53*w
             header_note = note
-    if layout.vertical and (image or side_note):
-        height_pt = text_height(sd["title"], title.width * canvas.sx / 12700,
+    if layout.vertical and (image or side_note or chart_note):
+        height_pt = text_height(sd["title"], title.width * canvas.sx / 12700*.83,
                                 title_pt, layout.title.style.name)
-        title.y1 = min(.64*h, title.y0 + height_pt * 12700 / canvas.sy + .012*h)
+        title.y1 = min(.62*h, title.y0 + height_pt * 12700 / canvas.sy * 1.06 + .039*h)
     canvas.text(title, [(sd["title"], layout.title.style, 0)], layout.title.align, spacing=0)
     if header_note is not None:
         canvas.text(header_note, _rows(bullets, style), body_style=style, max_pt=min(24, max_body))
         bullets = []
     if sd.get("table"):
+        if sd.get("chart") == "column" and _column_chart(canvas, body, layout, sd, style):
+            if chart_note and layout.vertical:
+                note = fitz.Rect(title.x0, title.y1+.042*h, title.x1, .93*h)
+                canvas.text(note, [(chart_note, style, 0)], body_style=style, max_pt=22)
+            return
         from slide_table import add_table
         # Sample the clean decorative layer, after old text and charts have been removed.
         with Image.open(BytesIO(canvas.background)) as img:
@@ -448,7 +504,17 @@ def _content(canvas, layout, sd, plain_bullets, image):
         if (kind == "stats" and layout.vertical and not image) or (area.width/len(groups) < .14*w and not exact):
             cells = [fitz.Rect(area.x0, area.y0+i*height/len(groups), area.x1,
                                area.y0+(i+1)*height/len(groups)) for i in range(len(groups))]
-        for cell, group in zip(cells, groups):
+        for position, (cell, group) in enumerate(zip(cells, groups)):
+            if kind == "stats" and position:
+                if layout.vertical:
+                    rule = fitz.Rect(cell.x0, cell.y0-.018*h, cell.x1, cell.y0-.016*h)
+                else:
+                    rule = fitz.Rect(cell.x0-.008*w, cell.y0, cell.x0-.007*w, cell.y1-.03*h)
+                line = canvas.shapes.add_shape(MSO_SHAPE.RECTANGLE, *canvas.bounds(rule))
+                line.fill.solid()
+                line.fill.fore_color.rgb = RGBColor.from_string(tint("FFFFFF", f"{style.color:06X}", .22))
+                line.line.fill.background()
+                line.shadow.inherit = False
             if exact and kind == "cards":
                 surfaces = [p for p in layout.paths if
                             max(abs(a-b) for a, b in zip(p["rect"], cell)) < 2.5]
@@ -476,9 +542,13 @@ def _content(canvas, layout, sd, plain_bullets, image):
             if kind == "cards":
                 label, caption, size = group["title"], group["text"], style.size*1.30
             else:
-                label, caption, size = group["value"], group["caption"], style.size*2.1
+                label, caption = group["value"], group["caption"]
+                size = style.size*(1.9 if len(label) <= 13 else 1.4)
+            heading = replace(style, size=size, bold=True)
+            if kind == "stats" and layout.accent and re.search(r"\d|=", label):
+                heading = replace(heading, color=int.from_bytes(bytes(layout.accent), "big"))
             rows = [(value, face, 0) for value, face in
-                    [(label, replace(style, size=size, bold=True)), (caption, style)] if value]
+                    [(label, heading), (caption, style)] if value]
             canvas.text(cell, rows, body_style=style, max_pt=min(max_body, 25))
 
 
@@ -518,7 +588,9 @@ def render_pdf_template(prs, slides, template, mode, slide_width, plain_bullets,
                     pool = clean or [p for p in pool if not p.panels] or pool
                     # Keep side-by-side layouts for short conclusions. Long text and
                     # tables benefit from full-width fields with a separate heading.
-                    if sd.get("table") or len(sd["title"]) > 42 or len(sd.get("bullets", [])) > 3:
+                    if sd.get("chart") == "column":
+                        pool = [p for p in pool if p.vertical and p.chart_color] or pool
+                    elif sd.get("table") or len(sd["title"]) > 42 or len(sd.get("bullets", [])) > 3:
                         pool = [p for p in pool if not p.vertical] or pool
                 if image:
                     pool = [p for p in pool if p.vertical] or pool
@@ -526,7 +598,7 @@ def render_pdf_template(prs, slides, template, mode, slide_width, plain_bullets,
                     pool = [p for p in pool if p.card_row(len(sd["cards"]))] or pool
                 elif sd.get("stats"):
                     pool = [p for p in pool if p.vertical] or pool
-                elif sd.get("table"):
+                elif sd.get("table") and not sd.get("chart"):
                     pool = [p for p in pool if p.horizontal and not p.vertical] or pool
                 layout = min(pool, key=lambda p: (uses[p], p.vertical is not None))
                 uses[layout] += 1
