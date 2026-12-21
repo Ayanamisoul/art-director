@@ -1,6 +1,6 @@
 """Конфигурация агента: читает .env и выбирает бэкенд LLM.
 
-По умолчанию используется Z.ai. Локальный Ollama подключается отдельно без ключа.
+По умолчанию используется Z.ai. Для локального запуска можно выбрать Ollama или Codex.
 """
 import os
 from pathlib import Path
@@ -41,3 +41,12 @@ if local_model := os.environ.get("ART_OLLAMA_MODEL", "").strip():
         "model": local_model,
     }
     DEFAULT_BACKEND = "ollama"
+
+if os.environ.get("ART_CODEX_LOCAL") == "1":
+    from core.codex_backend import ENDPOINT
+    BACKENDS["codex"] = {
+        "base_url": ENDPOINT,
+        "api_key": "",
+        "model": os.environ.get("ART_CODEX_MODEL", "").strip(),
+    }
+    DEFAULT_BACKEND = "codex"

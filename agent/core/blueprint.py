@@ -154,15 +154,36 @@ def parse_plan(system):
     return []
 
 
-def bind(slides, plan):
+def bind(slides, plan, brief=""):
     if not isinstance(slides, list):
         return
+    from core.long_deck import series_values
+    from core.report_text import closed_report
+    from judge import period_series
+
+    use_plan = len(slides) == len(plan)
+    series = period_series(brief) if use_plan else None
+    closed_data = closed_report(brief, series)
     for i, slide in enumerate(slides):
         if not isinstance(slide, dict):
             continue
         slide.pop("layout_page", None)
-        if len(slides) == len(plan) and plan[i][1]:
-            role, page = plan[i]
-            if role.startswith("cards") and len(slide.get("cards") or []) != int(role[-1]):
-                continue
+        if not use_plan:
+            continue
+        role, page = plan[i]
+        if closed_data and role in {"series_table", "series_chart", "series_takeaway"}:
+            table = slide.get("table")
+            headers = table.get("headers") if isinstance(table, dict) else None
+            metric = (headers[1] if isinstance(headers, list) and len(headers) > 1 and isinstance(headers[1], str)
+                      else "Значение")
+            exhibit = series_values(role, {"metric": metric}, series, brief)
+            if role == "series_takeaway":
+                exhibit["bullets"] = ["По этой динамике нельзя определить причину изменения."]
+            for key in ("subtitle", "image", "table", "chart", "chart_note", "bullets", "cards", "stats", "flow",
+                        "text", "body", "items", "content", "subsections"):
+                slide.pop(key, None)
+            slide.update(kind="content", **exhibit)
+        if role.startswith("cards") and len(slide.get("cards") or []) != int(role[-1]):
+            continue
+        if page:
             slide["layout_page"] = page

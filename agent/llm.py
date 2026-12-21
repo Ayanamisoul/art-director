@@ -150,6 +150,9 @@ def complete(base_url: str, api_key: str, model: str, messages: list[dict],
     {"role": "assistant", "content": ...} и, если модель решила вызвать
     инструмент, ещё и "tool_calls": [{id, function: {name, arguments}}].
     """
+    from core import codex_backend
+    if base_url == codex_backend.ENDPOINT:
+        return codex_backend.complete(model, messages, tools, timeout)
     payload: dict = {"model": model, "messages": messages}
     direct = (base_url.rstrip("/") == "http://127.0.0.1:11434/v1" and tools and len(tools) == 1
               and tools[0]["function"]["name"] == "save_presentation"

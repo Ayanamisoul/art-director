@@ -78,10 +78,10 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
             if fresh and name == "save_presentation":
                 args = {k: v for k, v in args.items() if k in {"title", "slides", "subtitle"}}
                 from core.blueprint import bind, parse_plan
-                bind(args.get("slides"), parse_plan(messages[0]["content"]))
+                brief = next((m["content"] for m in messages if m["role"] == "user"), "")
+                bind(args.get("slides"), parse_plan(messages[0]["content"]), brief)
                 if attachments:
                     from core.assets import place_slide_uploads
-                    brief = next(m["content"] for m in messages if m["role"] == "user")
                     place_slide_uploads(args.get("slides"), attachments, brief)
             if selections and name in selections:
                 args.update(selections[name])

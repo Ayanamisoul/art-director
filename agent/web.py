@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import config  # загружает настройки хоста
-from core import admin
+from core import admin, codex_backend
 from llm import complete
 from core.long_deck import PlanError
 from tool_names import BROWSER_TOOLS
@@ -159,7 +159,7 @@ def permitted(settings, output_format):
 
 
 @app.post('/api/client/model')
-async def model(call: ModelCall):
+async def model(call: ModelCall, request: Request):
     settings = admin.load()
     allowed = permitted(settings, call.output_format)
     tools = [tool for tool in call.tools if isinstance(tool.get('function'), dict)
@@ -168,6 +168,12 @@ async def model(call: ModelCall):
         backend = admin.backend(settings, judge=call.purpose == 'judge')
     except admin.ModelUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
+    if backend["base_url"] == codex_backend.ENDPOINT:
+        loopback = {"127.0.0.1", "::1"}
+        forwarded = any(name == "forwarded" or name.startswith("x-forwarded-") for name in request.headers)
+        if (not request.client or request.client.host not in loopback
+                or request.url.hostname not in loopback | {"localhost"} or forwarded):
+            raise HTTPException(403, "Локальный Codex доступен только на компьютере, где запущен сайт.")
     if call.purpose != 'chat':
         tools = []
     try:
@@ -175,6 +181,8 @@ async def model(call: ModelCall):
                                        backend['model'], call.messages, tools)
     except PlanError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except codex_backend.CodexUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except HTTPError as exc:
         if exc.code == 429:
             raise HTTPException(429, "Модель исчерпала лимит запросов или баланс. Проверьте тариф или выберите другую модель.") from exc

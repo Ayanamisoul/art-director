@@ -9,7 +9,7 @@ from pptx.util import Inches
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from core.assets import place_slide_uploads
-from core.blueprint import make_plan
+from core.blueprint import bind, make_plan
 from core.long_deck import report_error, schema_for, series_values, statistics_error
 from core.report_text import align_metric, measurement_interval, named_options, report_titles, write_batch
 from judge import period_series
@@ -154,6 +154,19 @@ class ReportExhibits(unittest.TestCase):
         self.assertTrue(report_error({"example": "Предзаказ повысил загрузку на 10%."}))
         self.assertTrue(report_error({"example": "Персонал сократил очереди."}))
         self.assertFalse(report_error({"example": "Проверьте предзаказ на одном обеденном перерыве."}))
+
+    def test_binding_supplies_the_chart_and_compact_summary_for_any_provider(self):
+        plan = make_plan(None, BRIEF)
+        chart = next(i for i, slot in enumerate(plan) if slot[0] == "series_chart")
+        summary = next(i for i, slot in enumerate(plan) if slot[0] == "series_takeaway")
+        slides = [{"title": f"Слайд {i+1}", "bullets": ["Старое пояснение.", "И ещё одно."]}
+                  for i in range(len(plan))]
+        bind(slides, plan, BRIEF)
+        self.assertEqual(slides[chart]["chart"], "column")
+        self.assertEqual([row[1] for row in slides[chart]["table"]["rows"]], ["14", "12", "10", "8"])
+        self.assertNotIn("bullets", slides[chart])
+        self.assertEqual(len(slides[summary]["bullets"]), 1)
+        self.assertEqual(slides[summary]["stats"][2]["value"], "−6 мин")
 
     def test_powerpoint_keeps_chart_and_connected_stages(self):
         with tempfile.TemporaryDirectory() as temp:

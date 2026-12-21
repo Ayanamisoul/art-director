@@ -117,6 +117,39 @@ class AdminTests(unittest.TestCase):
         updated["models"][0].update(base_url="https://other.example/v1", api_key="")
         self.assertEqual(client.put("/api/admin", auth=auth, json=updated).status_code, 422)
 
+    def test_codex_backend_only_reaches_cli_from_a_direct_local_request(self):
+        backend = {"base_url": "codex://local", "api_key": "", "model": "gpt-6.3-astra"}
+        payload = {"messages": [{"role": "user", "content": "План презентации"}]}
+        local = TestClient(web.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 12345))
+        remote = TestClient(web.app, base_url="http://127.0.0.1:8000", client=("192.0.2.1", 12345))
+        with patch.object(admin, "backend", return_value=backend), patch.object(
+                web, "complete", return_value={"role": "assistant", "content": "OK"}) as model:
+            self.assertEqual(remote.post("/api/client/model", json=payload).status_code, 403)
+            self.assertEqual(local.post("/api/client/model", json=payload,
+                                        headers={"X-Forwarded-For": "192.0.2.1"}).status_code, 403)
+            model.assert_not_called()
+            self.assertEqual(local.post("/api/client/model", json=payload).status_code, 200)
+            model.assert_called_once()
+
+    def test_codex_structured_response_is_returned_as_an_application_tool_call(self):
+        import json
+        from subprocess import CompletedProcess
+        from core import codex_backend
+        result = {"content": "", "tool_calls": [
+            {"name": "save_presentation", "arguments": '{"title":"Пилот","slides":[]}'},
+        ]}
+        tools = [{"function": {"name": "save_presentation"}}]
+        with patch.object(codex_backend.shutil, "which", return_value="codex"), patch.object(
+                codex_backend.subprocess, "run", return_value=CompletedProcess(
+                    [], 0, stdout=json.dumps(result).encode())) as run:
+            message = codex_backend.complete("gpt-6.3-astra", [{"role": "user", "content": "Пилот"}], tools, 30)
+        self.assertEqual(message["tool_calls"][0]["function"], result["tool_calls"][0])
+        args = run.call_args.args[0]
+        self.assertIn("--ephemeral", args)
+        self.assertIn("--ignore-user-config", args)
+        self.assertIn("shell_tool", args)
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
     def test_rate_and_size_limits_precede_model_calls(self):
         client = TestClient(web.app)
         with patch.object(web, "requests_by_ip", {}), patch.object(web, "PER_MINUTE", 1), patch.object(web, "complete") as model:
