@@ -14,6 +14,14 @@ from pptx_builder import build_presentation
 
 
 class TeachingExhibits(unittest.TestCase):
+    def test_partial_review_requires_evidence(self):
+        from judge import check_cited_issues
+        excerpt = "Слайд 2. Процессор выполняет машинный код."
+        verdict = {"ok": False, "issues": ["Слайд 2. Отсутствуют примеры."], "status": "issues"}
+        self.assertEqual(check_cited_issues(verdict, excerpt)["status"], "unavailable")
+        verdict["issues"].append("Слайд 2. Проверьте фразу «Процессор выполняет машинный код».")
+        self.assertEqual(check_cited_issues(verdict, excerpt)["issues"], verdict["issues"][1:])
+
     def test_syntax_labels_follow_operand_order(self):
         state = dict(title="Запись команды", explanation="Мнемоника и операнды", RAX=10, RBX=4,
                      step1=dict(op="MOV", dest="RBX", operand="RAX"))

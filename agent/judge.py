@@ -65,6 +65,18 @@ def interpret_verdict(raw):
     return {"ok": ok, "issues": issues[:5], "status": "passed" if ok else "issues"}
 
 
+def check_cited_issues(verdict, excerpt):
+    """Keep factual objections tied to the exact excerpt sent for review."""
+    if verdict["ok"] is not False:
+        return verdict
+    normalized = " ".join(excerpt.casefold().split())
+    backed = [issue for issue in verdict["issues"]
+              if re.match(r"\s*Слайд\s+\d+\b", issue, re.I) and any(
+                  " ".join(quote.casefold().split()) in normalized
+                  for quote in re.findall(r"«([^»]{12,})»", issue))]
+    return {**verdict, "issues": backed} if backed else unavailable()
+
+
 def requested_layout(brief):
     text = brief.casefold()
     table = bool(re.search(r"\b(?:таблицу|таблицей|в таблице|в виде таблицы|таблица)\b", text)

@@ -379,6 +379,7 @@ async def chat_endpoint(req: ChatRequest):
 async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
     from core.trace import activities
     from core.blueprint import parse_plan
+    from judge import check_cited_issues
     fmt = state.get("chosen_format") if req.output_format is None else req.output_format
     chosen = state.get("chosen_template", "") if req.template is None else req.template
     profile = state.get("chosen_landing_profile", "") if req.landing_profile is None else req.landing_profile
@@ -495,16 +496,19 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         judge_request = req.message
         if planned_examples and (draft := decks.read_presentation(create_name)):
             # Only exclude exhibits that actually came through the checked path.
-            if all(draft["slides"][i].get("verified_example") for i in planned_examples
-                   if i < len(draft["slides"])) and len(draft["slides"]) == len(parse_plan(system)):
+            if len(draft["slides"]) == len(parse_plan(system)) and all(
+                    draft["slides"][i].get("verified_example") for i in planned_examples):
                 theory = [line for line in artifact.splitlines() if not any(
                     line.startswith(f"Слайд {i+1}. ") for i in planned_examples)]
                 visible = "\n".join(theory)
-                judge_request += ("\nЭто проверка только теории. Команды, таблицы и ответы находятся на "
-                                  "отдельных слайдах и проверены расчётом. Проверь определения во фрагменте. "
-                                  "Опиши конкретную фактическую ошибку с номером слайда и цитатой.")
+                judge_request = ("Проверь определения и пояснения в приложенном фрагменте учебной "
+                                 "презентации для начинающих. Отметь конкретные фактические ошибки. "
+                                 "Начни каждое замечание со слов «Слайд N» и приведи цитату. "
+                                 "Полнота материала оценивается отдельно.")
         for part in sections(visible):
             check = await check_semantics(backend, judge_request, part)
+            if visible != artifact:
+                check = check_cited_issues(check, part)
             complete = complete and check["ok"] is not None
             issues.extend(check["issues"])
         verdict = {"issues": list(dict.fromkeys(issues)), "ok": True if complete else None}
