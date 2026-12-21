@@ -25,7 +25,7 @@ async def complete_turn(backend, messages, tools):
 
 async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                       log: list[str] | None = None, *, output_format: str = "",
-                      selections: dict | None = None) -> str:
+                      selections: dict | None = None, attachments: list[str] | None = None) -> str:
     """Один полный ход агента: модель + при необходимости инструменты.
     В log (если передан) пишутся строки вида «вызван save_html(...)» —
     их веб-клиент показывает пользователю."""
@@ -79,6 +79,10 @@ async def agent_reply(backend: dict, messages: list[dict], toolbox: MCPToolbox,
                 args = {k: v for k, v in args.items() if k in {"title", "slides", "subtitle"}}
                 from core.blueprint import bind, parse_plan
                 bind(args.get("slides"), parse_plan(messages[0]["content"]))
+                if attachments:
+                    from core.assets import place_slide_uploads
+                    brief = next(m["content"] for m in messages if m["role"] == "user")
+                    place_slide_uploads(args.get("slides"), attachments, brief)
             if selections and name in selections:
                 args.update(selections[name])
             call["function"]["arguments"] = json.dumps(args, ensure_ascii=False)

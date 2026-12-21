@@ -452,6 +452,8 @@ def generate(model, messages, plan, timeout):
                     specs[key(i)]["properties"]["risks"]["maxItems"] = 3
                 if roles[i] == "trial_flow" and interval:
                     specs[key(i)] = obj(prepare=line(110), compare=line(110))
+                if roles[i] == "measurement" and interval:
+                    specs[key(i)] = obj(condition={"type": "string", "enum": ["schedule", "load", "procedure"]})
                 if roles[i] == "decision":
                     if options:
                         del specs[key(i)]["properties"]["proposal"]
@@ -538,6 +540,16 @@ def generate(model, messages, plan, timeout):
                 lead = entry["lead"]
                 entry = {"bullets": [] if canonical(lead) == canonical(titles[key(i)]) else [lead], "stats": [
                     {"value": s["term"], "caption": s["meaning"]} for s in entry["items"]]}
+            elif roles[i] == "measurement" and "condition" in entry:
+                metric = series_values("series_table", {"metric": ""}, series, brief)["table"]["headers"][1]
+                conditions = {
+                    "schedule": "Сопоставлять замеры, сделанные в одни и те же часы.",
+                    "load": "Сопоставлять режимы при одинаковой нагрузке.",
+                    "procedure": "Применять одну методику наблюдения в обоих режимах.",
+                }
+                entry = {"bullets": ["Границы замера: " + interval + ".",
+                                     *([f"Показатель: {metric}."] if metric and not metric.startswith(",") else []),
+                                     conditions[entry["condition"]]]}
             elif "explanation" in entry:
                 written = [entry[k] for k in ("explanation", "example", "conclusion") if k in entry]
                 title_words = re.sub(r"\W+", "", titles[key(i)].casefold())

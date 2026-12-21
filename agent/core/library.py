@@ -1,4 +1,4 @@
-"""Перенос одной презентации между виртуальным диском WebAssembly и localStorage."""
+"""Перенос одной презентации между виртуальным диском WebAssembly и локальным хранилищем браузера."""
 import base64
 import hashlib
 import json
@@ -10,8 +10,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from core import decks, sessions
 from core.temporary import WORKSPACE
 
-MAX_ARCHIVE = 5 * 1024 * 1024
 MAX_CONTENT = 96 * 1024 * 1024
+MAX_ARCHIVE = MAX_CONTENT
 
 
 def dependencies(deck):
@@ -49,6 +49,8 @@ def pack(name, workspace_id):
             archive.write(path, relative)
             if buffer.tell() > MAX_ARCHIVE:
                 raise OverflowError()
+    if buffer.tell() > MAX_ARCHIVE:
+        raise OverflowError()
     return json.dumps({"id": key, "title": deck["title"], "slides": len(deck["slides"]),
                        "archive": base64.b64encode(buffer.getvalue()).decode("ascii")}, ensure_ascii=False)
 

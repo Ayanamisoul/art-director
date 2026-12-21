@@ -30,7 +30,7 @@ ROLE_GUIDES = {
               "Проверь, что отличия двух вариантов понятны по формулировкам ячеек.",
     "risks": "Дай три разных риска, которые возникают именно при изменении процесса из брифа. "
              "В risk назови проблему. В signal напиши, что конкретно заметит сотрудник до ухудшения. "
-             "В response начни с глагола и назови действие сотрудника, которое устраняет причину. "
+             "В response назови действие сотрудника, которое устраняет причину. "
              "Сигнал не повторяет риск. Все три поля короткие, с разным смыслом.",
     "concepts": "Выбери три условия, которые влияют на проверку гипотезы. "
                 "В каждом пояснении назови конкретное действие или наблюдение.",
@@ -38,9 +38,8 @@ ROLE_GUIDES = {
                 "В owner укажи только название должности ответственного. В остальных полях выбери "
                 "вариант для пилота, направление изменения показателя и условие остановки.",
     "summary": "Выдели наблюдение, ограничение данных и следующее решение.",
-    "measurement": "В explanation укажи начало и конец замера и единицу измерения. "
-                   "В example покажи, что наблюдатель записывает для одного посетителя. "
-                   "В conclusion опиши, как получить сопоставимые наблюдения в обоих режимах.",
+    "measurement": "Выбери ключевое условие сопоставимости для пробного и обычного режима. "
+                   "schedule — время проведения замеров, load — нагрузка, procedure — методика наблюдения.",
     "pilot_scope": "В explanation выбери одну меру для пилота. В example опиши работу команды в пилоте. "
                    "В conclusion укажи, что останется неизменным при сравнении.",
     "safeguards": "Возьми одну конкретную проблему, возможную во время пилота. В signal напиши, "
@@ -158,6 +157,13 @@ def _plain(text):
     return " ".join(text.split())
 
 
+def _similar(left, right):
+    left_words = set(_words(left))
+    right_words = set(_words(right))
+    return bool(left_words and right_words and len(left_words & right_words) /
+                max(len(left_words), len(right_words)) >= .78)
+
+
 def _minimum(path):
     field = path[-1] if path else ""
     if field in {"explanation", "example", "conclusion", "text", "prepare",
@@ -247,8 +253,12 @@ def _risk_fields(value, spec, role):
             return {word for word in _words(row[name]) if len(word) > 2}
         if words("signal") <= words("risk"):
             issues.append(((*path, "signal"), fields["signal"], "Сигнал повторяет название риска."))
-        if words("response") <= words("risk") | words("signal") or not re.search(
-                r"\b[а-яё]{3,}(?:ть|чь|ти)(?:ся)?\b", row["response"], re.I):
+        response = row["response"]
+        has_action = re.search(
+            r"\b[а-яё]{3,}(?:ть|чь|ти|ает|яет|ует|ит|ят|ют|уйте|ите|айте)(?:ся|сь)?\b",
+            response, re.I,
+        )
+        if words("response") <= words("risk") | words("signal") or not has_action:
             issues.append(((*path, "response"), fields["response"], "Не указано конкретное ответное действие."))
     return issues
 
@@ -290,10 +300,10 @@ def write_batch(ask, entries, outline, feedback, fact_error, semantic_error, opt
                 return "Каждой карточке соответствует отдельный вариант из брифа."
             fields = {
                 "trial_flow": tuple(field for field in ("prepare", "measure", "compare") if field in value),
-                "measurement": ("explanation", "example", "conclusion"),
+                "measurement": tuple(field for field in ("explanation", "example", "conclusion") if field in value),
                 "pilot_scope": ("explanation", "example", "conclusion"),
             }.get(role, ())
-            if len({tuple(_words(value[field])) for field in fields}) != len(fields):
+            if any(_similar(value[field], value[other]) for i, field in enumerate(fields) for other in fields[:i]):
                 return "Напиши разные пояснения для каждого поля."
             if role == "concepts" and any(_words(item["term"]) == _words(item["meaning"])
                                           for item in value["items"]):
@@ -319,6 +329,12 @@ def write_batch(ask, entries, outline, feedback, fact_error, semantic_error, opt
                         and sum(len(_words(value[k])) for k in ("explanation", "conclusion")) >= 10):
                     value.pop("example")
                     break
+                if role == "risks" and invalid and all(len(path) >= 2 for path, _, _ in invalid):
+                    unusable_rows = {path[1] for path, _, _ in invalid}
+                    rows = [row for i, row in enumerate(value["risks"]) if i not in unusable_rows]
+                    if len(rows) >= 2:
+                        value["risks"] = rows
+                        break
                 logger.warning("Report slide %s rejected: %s", role,
                                issue or [(path, reason) for path, _, reason in invalid])
                 raise PlanError(f"Модель не смогла уместить проверенный текст для слайда «{title}».")

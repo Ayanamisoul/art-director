@@ -422,7 +422,7 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
                    "По короткой теме самостоятельно составь план, подбери понятные примеры и вывод. "
                    "Если аудитория и объём не указаны, ориентируйся на широкую аудиторию и 6–10 слайдов. "
                    "Не запрашивай согласование плана. Сохрани числовые данные брифа и не выдумывай статистику.")
-    if create_name and not state.get("adaptation") and not state.get("attached_images"):
+    if create_name and not state.get("adaptation"):
         from core.blueprint import make_plan, instruction
         path = core_templates.template_path(chosen) if chosen and chosen != "__none__" else None
         plan = make_plan(path, req.message)
@@ -469,8 +469,10 @@ async def _chat_turn(req: ChatRequest, state: dict, *, create_name: str = ""):
         selections["save_presentation"]["template_images"] = state.get("chosen_template_images") or "auto"
     start = len(state["messages"]) - 1
     async def reply():
+        attachments = state.get("attached_images") if create_name and not state.get("adaptation") else None
         return await agent_reply(backend, state["messages"], toolbox, log=tool_log,
-                                 output_format=state.get("chosen_format", ""), selections=selections)
+                                 output_format=state.get("chosen_format", ""), selections=selections,
+                                 attachments=attachments)
 
     try:
         answer = await reply()

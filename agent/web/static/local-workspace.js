@@ -30,28 +30,85 @@ const workspace = (() => {
     return Object.keys(localStorage).filter(key => key.startsWith(copyPrefix));
   }
 
-  function savedPresentations() {
-    const entries = [];
+  let libraryDb;
+
+  function openLibraryDb() {
+    libraryDb ??= new Promise((resolve, reject) => {
+      const request = indexedDB.open('art-director-library', 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('copies', {keyPath: 'id'});
+        request.result.createObjectStore('archives');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Хранилище занято в другой вкладке.'));
+    }).catch(error => {
+      libraryDb = undefined;
+      throw error;
+    });
+    return libraryDb;
+  }
+
+  async function libraryOperation(mode, operation) {
+    const db = await openLibraryDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['copies', 'archives'], mode);
+      const request = operation(tx.objectStore('copies'), tx.objectStore('archives'));
+      tx.oncomplete = () => resolve(request?.result);
+      tx.onabort = () => reject(tx.error || new Error('Операция с копией прервана.'));
+    });
+  }
+
+  function localCopy(key) {
+    const copy = JSON.parse(localStorage.getItem(key));
+    return copy && /^[0-9a-f]{32}$/.test(copy.id) && key === copyPrefix + copy.id ? copy : null;
+  }
+
+  async function savedPresentations() {
+    const entries = new Map();
     try {
       for (const key of copyKeys()) {
         try {
-          const {id, title, slides, updated} = JSON.parse(localStorage.getItem(key));
-          if (/^[0-9a-f]{32}$/.test(id) && key === copyPrefix + id) entries.push({id, title, slides, updated});
+          const copy = localCopy(key);
+          if (!copy) continue;
+          const {id, title, slides, updated} = copy;
+          entries.set(id, {id, title, slides, updated});
         } catch { storageNotice('Одна из копий не читается. Остальные доступны.', true); }
       }
-    } catch { storageNotice('Хранилище браузера недоступно. Скачайте результат до закрытия вкладки.', true); }
-    return entries.sort((a, b) => b.updated - a.updated);
+    } catch { /* IndexedDB may still be available. */ }
+    try {
+      for (const entry of await libraryOperation('readonly', copies => copies.getAll())) {
+        if (!entries.has(entry.id) || entries.get(entry.id).updated < entry.updated) entries.set(entry.id, entry);
+      }
+    } catch { /* Keep access to copies in localStorage. */ }
+    return [...entries.values()].sort((a, b) => b.updated - a.updated);
   }
 
-  function storeCopy(result) {
+  async function storeCopy(result) {
+    let localError;
     try {
       if (result.copyError) throw new Error('archive');
-      const copy = JSON.parse(result.copy);
-      copy.updated = Date.now();
-      localStorage.setItem(copyPrefix + copy.id, JSON.stringify(copy));
+      const {id, title, slides, archive} = JSON.parse(result.copy);
+      if (!/^[0-9a-f]{32}$/.test(id) || !archive) throw new Error('archive');
+      const entry = {id, title, slides, updated: Date.now()};
+      try {
+        localStorage.setItem(copyPrefix + id, JSON.stringify({...entry, archive}));
+      } catch (error) {
+        localError = error;
+        await libraryOperation('readwrite', (copies, archives) => {
+          copies.put(entry);
+          archives.put(archive, id);
+        });
+        // Keep the index in localStorage when there is room. The catalog can
+        // still read the durable IndexedDB entry if localStorage is full.
+        try { localStorage.setItem(copyPrefix + id, JSON.stringify(entry)); }
+        catch { /* The archive and its metadata are already committed. */ }
+      }
     } catch (error) {
-      const reason = error.name === 'QuotaExceededError' ? 'Недостаточно места в браузере.' :
-        'Не удалось сохранить копию в браузере.';
+      console.warn('Presentation copy could not be saved:', error.name, error.message);
+      const reason = error.name === 'QuotaExceededError' ||
+        (error.name === 'ReferenceError' && localError?.name === 'QuotaExceededError') ?
+        'Недостаточно места в браузере.' : 'Не удалось сохранить копию в браузере.';
       storageNotice(reason + ' Скачайте текущую версию PPTX до закрытия вкладки.', true);
       return false;
     }
@@ -61,23 +118,48 @@ const workspace = (() => {
   }
 
   async function openSaved(id) {
-    const copy = JSON.parse(localStorage.getItem(copyPrefix + id));
-    if (!copy || copy.id !== id) throw new Error('Сохранённая копия недоступна.');
-    const response = await send({restore: {id, archive: copy.archive}});
+    let copy;
+    try { copy = localCopy(copyPrefix + id); }
+    catch { /* A large copy may live entirely in IndexedDB. */ }
+    let entry;
+    try { entry = await libraryOperation('readonly', copies => copies.get(id)); }
+    catch { /* A complete copy in localStorage remains usable. */ }
+    const archive = entry && (!copy?.archive || entry.updated >= copy.updated) ?
+      await libraryOperation('readonly', (_, archives) => archives.get(id)) : copy?.archive;
+    if (!archive) throw new Error('Сохранённая копия недоступна.');
+    const response = await send({restore: {id, archive}});
     return response.json();
   }
 
-  function removeSaved(id) {
-    localStorage.removeItem(copyPrefix + id);
+  async function removeSaved(id) {
+    let localFailure;
+    try { localStorage.removeItem(copyPrefix + id); }
+    catch (error) { localFailure = error; }
+    try {
+      await libraryOperation('readwrite', (copies, archives) => {
+        copies.delete(id);
+        archives.delete(id);
+      });
+    } catch (error) {
+      if (localFailure || (error.name !== 'ReferenceError' && error.name !== 'SecurityError')) throw error;
+    }
+    if (localFailure) throw localFailure;
     window.dispatchEvent(new Event('library-change'));
   }
 
-  function clear() {
+  async function clear() {
     if (!temporary && sessionStorage.getItem(sessionKey) !== session) return;
     try {
       for (const key of copyKeys()) localStorage.removeItem(key);
+      await libraryOperation('readwrite', (copies, archives) => {
+        copies.clear();
+        archives.clear();
+      }).catch(error => {
+        if (error.name !== 'ReferenceError' && error.name !== 'SecurityError') throw error;
+      });
     } catch {
       storageNotice('Браузер заблокировал очистку. Проверьте настройки данных сайта.', true);
+      return;
     }
     pending.clear();
     connection?.postMessage({clear: true});
@@ -112,7 +194,7 @@ const workspace = (() => {
         connection = null;
       };
       connection = worker.port;
-      connection.onmessage = ({data: result}) => {
+      connection.onmessage = async ({data: result}) => {
         const request = pending.get(result.id);
         if (result.stage) {
           request?.onProgress?.(result.stage);
@@ -121,7 +203,7 @@ const workspace = (() => {
         if (!request) return;
         pending.delete(result.id);
         if (result.copy || result.copyError) {
-          const saved = storeCopy(result);
+          const saved = await storeCopy(result);
           result.headers.push(['x-local-copy', saved ? 'saved' : 'failed']);
         }
         if (result.error) request.reject(new Error(result.error));

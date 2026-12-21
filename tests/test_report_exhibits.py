@@ -8,6 +8,7 @@ from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.util import Inches
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
+from core.assets import place_slide_uploads
 from core.blueprint import make_plan
 from core.long_deck import report_error, schema_for, series_values, statistics_error
 from core.report_text import align_metric, measurement_interval, named_options, report_titles, write_batch
@@ -96,6 +97,23 @@ class ReportExhibits(unittest.TestCase):
         self.assertEqual(requests, [["slide_12"], ["signal", "response"]])
         self.assertEqual(result["slide_12"]["risk"], slide["risk"])
         self.assertIn("Перенести", result["slide_12"]["response"])
+
+    def test_explicit_picture_assignments_leave_charts_and_page_count_intact(self):
+        slides = [
+            {"title": "Обложка", "kind": "title"},
+            {"title": "Динамика", "table": {"headers": ["Период", "Значение"], "rows": [["1", "14"]]},
+             "chart": "column", "image": "incorrect.jpg"},
+            {"title": "Как измерять эффект", "bullets": ["Записывать продолжительность ожидания в минутах."]},
+            {"title": "Границы пилота", "bullets": ["Выбрать часы для пилотного запуска."]},
+        ]
+        names = ["a"*16 + "_hall.jpg", "b"*16 + "_tray.jpg"]
+        place_slide_uploads(
+            slides, names, "Ставь «hall.jpg» на слайде «Границы пилота», «tray.jpg» на слайде «Как измерять эффект».",
+        )
+        self.assertEqual(len(slides), 4)
+        self.assertNotIn("image", slides[1])
+        self.assertEqual(slides[1]["chart"], "column")
+        self.assertEqual([slide["image"] for slide in slides[2:]], list(reversed(names)))
 
     def test_exact_options_are_read_from_brief(self):
         self.assertEqual(named_options("Сравни ровно два варианта: предзаказ и отдельная линия выдачи."),

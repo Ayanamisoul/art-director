@@ -354,8 +354,6 @@ form.addEventListener('submit', async event => {
       report('Загружаем изображения…');
       const names = await uploadImages();
       for (const name of names) data.append('image_names', name);
-      if (!compose.checked) data.set('brief', brief.value.trim() + '\n\nРазмести на слайдах прикреплённые изображения. '
-        + 'Используй эти точные имена файлов в поле image:\n' + names.join('\n'));
       report('Готовим слайды с вашими изображениями…');
     }
     const company = document.getElementById('company').files[0];
@@ -416,8 +414,8 @@ async function showResult(answer) {
 }
 
 const library = document.getElementById('library');
-function refreshLibrary() {
-  const saved = workspace.savedPresentations();
+async function refreshLibrary() {
+  const saved = await workspace.savedPresentations();
   library.hidden = !saved.length;
   if (location.hash === '#library') library.open = true;
   document.getElementById('library-count').textContent = saved.length;
@@ -446,10 +444,12 @@ function refreshLibrary() {
     remove.type = 'button';
     remove.className = 'quiet';
     remove.textContent = 'Удалить';
-    remove.onclick = () => {
+    remove.onclick = async () => {
       if (confirm('Удалить сохранённую копию «' + open.textContent + '» из этого браузера?')) {
-        workspace.removeSaved(item.id);
-        report('Копия удалена из браузера. Открытые слайды остаются в текущей вкладке.');
+        try {
+          await workspace.removeSaved(item.id);
+          report('Копия удалена из браузера. Открытые слайды остаются в текущей вкладке.');
+        } catch { report('Не удалось удалить сохранённую копию.', true); }
       }
     };
     row.append(open, meta, remove);
